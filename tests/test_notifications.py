@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -224,7 +225,18 @@ class TestNotificationGatewayRegression(unittest.TestCase):
         self.assertEqual(args[args.index("-execute") + 1],
                          "/opt/homebrew/bin/tmux -S /private/tmp/tmux-501/default switch-client -c /dev/fake-local -t %45")
         self.assertEqual(args[args.index("-activate") + 1], "com.mitchellh.ghostty")
+        self.assertEqual(args[args.index("-group") + 1], "%45")  # a newer banner for the pane replaces this one
         self.assertEqual(self.popen_input, ["(done)"])  # as -message, "(done)" parses as a plist and shows nothing
+
+    def test_reaching_the_pane_takes_its_banner_out_of_notification_center(self):
+        with patch("tmux_agent_switcher.notifications.gateway.shutil.which", return_value="/opt/homebrew/bin/terminal-notifier"), \
+             patch("subprocess.run", side_effect=self._mock_run), \
+             patch("subprocess.Popen") as popen:
+            handle_clear("%45")
+
+        # stdin too: inheriting the hook job's socket would keep pane-focus-in waiting until terminal-notifier exits
+        popen.assert_called_once_with(["/opt/homebrew/bin/terminal-notifier", "-remove", "%45"],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def test_border_and_flag_are_written_in_one_tmux_call(self):
         # pane-focus-in clears only a pane whose flag it sees: written apart, a timed-out flag write strands the border

@@ -39,6 +39,15 @@ def handle_clear(pane_id: str) -> None:
                         "set", "-pu", "-t", pane_id, "@pane-needs-input"], capture_output=True, timeout=1.0)
     except Exception:
         pass
+    # Reaching the pane answers its banner too: take it out of Notification Center (handle_notify groups it by pane)
+    notifier = shutil.which("terminal-notifier")
+    if notifier:
+        try:
+            # Not waited on, and holding none of the hook job's fds, so pane-focus-in never waits on it either
+            subprocess.Popen([notifier, "-remove", pane_id],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
 
 def _check_agy_waiting(conv_id: str) -> bool:
@@ -389,6 +398,10 @@ def handle_notify(
             # action: its banner belongs to Script Editor, so clicking it opens Script Editor.
             args, text = [notifier, "-title", safe_title, "-subtitle", safe_ctx], safe_msg
             tty, app = next((c for c in local if c[0] == client_tty), local[0] if local else ("", ""))
+            if pane:
+                # One banner per pane: a newer one replaces it, and handle_clear removes it once you reach the pane.
+                # ponytail: pane ids repeat across tmux servers; put the socket in the group if you run several
+                args += ["-group", pane]
             if pane and tty:
                 sock = os.environ.get("TMUX", "").split(",")[0]  # the click runs from launchd: no $TMUX, no Homebrew PATH
                 tmux = [shutil.which("tmux") or "tmux"] + (["-S", sock] if sock else [])
