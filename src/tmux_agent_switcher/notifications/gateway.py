@@ -4,6 +4,8 @@ import json
 import os
 import platform
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -378,11 +380,28 @@ def handle_notify(
     remote = ctx.get("remote_clients", [])
 
     # Local macOS notification, unless every attached client is remote
+    local = ctx.get("local_clients", [])
     sent_desktop = False
-    if is_darwin and (ctx.get("local_client") or not remote) and notify_mode in ("desktop", "all"):
-        script = f'display notification "{safe_msg}" with title "{safe_title}" subtitle "{safe_ctx}"'
+    if is_darwin and (local or not remote) and notify_mode in ("desktop", "all"):
+        notifier = shutil.which("terminal-notifier")
+        if notifier:
+            # A click switches a local client to the pane and brings its terminal app forward. osascript has no click
+            # action: its banner belongs to Script Editor, so clicking it opens Script Editor.
+            args, text = [notifier, "-title", safe_title, "-subtitle", safe_ctx], safe_msg
+            tty, app = next((c for c in local if c[0] == client_tty), local[0] if local else ("", ""))
+            if pane and tty:
+                sock = os.environ.get("TMUX", "").split(",")[0]  # the click runs from launchd: no $TMUX, no Homebrew PATH
+                tmux = [shutil.which("tmux") or "tmux"] + (["-S", sock] if sock else [])
+                args += ["-execute", shlex.join(tmux + ["switch-client", "-c", tty, "-t", pane])]
+            if app:
+                args += ["-activate", app]
+        else:
+            args, text = ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}" subtitle "{safe_ctx}"'], ""
         try:
-            subprocess.Popen(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # terminal-notifier takes the message on stdin: as -message, text like "(done)" parses as a plist and shows nothing
+            proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc.stdin.write(text.encode("utf-8"))
+            proc.stdin.close()
             sent_desktop = True
         except Exception:
             pass

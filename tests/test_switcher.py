@@ -1203,9 +1203,10 @@ class TestNotificationSubsystem(unittest.TestCase):
         from tmux_agent_switcher.notifications import gateway
         opts = {"@agent-switcher-notify": "desktop", "@agent-switcher-mark-input": "off"}
         popen = MagicMock()
-        with patch.object(gateway, "resolve_notification_context", return_value={"pane": "", "location": "", "local_client": True}), \
+        with patch.object(gateway, "resolve_notification_context", return_value={"pane": "", "location": "", "local_clients": [("/dev/x", "")]}), \
              patch.object(gateway, "_tmux_option", side_effect=lambda o, d: opts.get(o, d)), \
              patch.object(gateway.platform, "system", return_value="Darwin"), \
+             patch.object(gateway.shutil, "which", return_value=None), \
              patch.object(gateway.subprocess, "Popen", popen):
             gateway.handle_notify(stdin_data="[]")
             gateway.handle_notify(stdin_data='{"permission_request": "Bash"}')

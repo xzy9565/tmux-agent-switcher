@@ -243,9 +243,17 @@ def resolve_notification_context(
     fmt = "#{pane_id}\t#{client_tty}\t#{client_flags}\t#{session_name}\t#{client_pid}\t#{client_termname}"
     client_lines = _tmux_cmd(["tmux", "list-clients", "-F", fmt]).splitlines()
     clients = [c.split("\t") for c in client_lines if len(c.split("\t")) == 6]
-    # A client attached over SSH carries SSH_* in its own env. The hook's env only shows how the server started.
-    remote = [c for c in clients if re.search(r" SSH_(CONNECTION|TTY|CLIENT)=", _tmux_cmd(["ps", "eww", "-o", "command=", "-p", c[4]]))]
-    where = {"remote_clients": [(c[1], c[5]) for c in remote], "local_client": len(remote) < len(clients)}
+    # A client's own env tells where it sits: SSH_* when attached over SSH, else __CFBundleIdentifier names the macOS
+    # app it runs in, which a banner click brings forward. The hook's env only shows how the server started.
+    remote, local = [], []
+    for c in clients:
+        env = _tmux_cmd(["ps", "eww", "-o", "command=", "-p", c[4]])
+        if re.search(r" SSH_(CONNECTION|TTY|CLIENT)=", env):
+            remote.append((c[1], c[5]))
+        else:
+            app = re.search(r" __CFBundleIdentifier=(\S+)", env)
+            local.append((c[1], app.group(1) if app else ""))
+    where = {"remote_clients": remote, "local_clients": local}
 
     if not pane:
         return {"pane": "", "location": "", "focused": False, "pane_tty": "", "client_tty": "", **where}

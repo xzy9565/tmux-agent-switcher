@@ -135,11 +135,32 @@ class TestPaneContextResolution(unittest.TestCase):
         self.assertIn(["tmux", "set-option", "-p", "-t", "%45", "@codex-session-id", "root-thread"], calls)
         self.assertFalse(any("%19" in call for call in calls))
 
+    def test_each_client_env_tells_remote_from_local_and_its_app(self):
+        # The hook's env shows how the server started (here from Terminal); only a client's own env shows where it sits
+        envs = {"11": "tmux a TERM_PROGRAM=ghostty __CFBundleIdentifier=com.mitchellh.ghostty",
+                "22": "tmux a SSH_CONNECTION=10.0.0.2 50000 10.0.0.1 22 __CFBundleIdentifier=com.apple.Terminal"}
+        def fake_tmux_cmd(args, timeout=0.5):
+            if args[1] == "list-clients":
+                return "%45\t/dev/local\tattached\tmisc\t11\txterm-ghostty\n%42\t/dev/remote\tattached\tmisc\t22\txterm-256color\n"
+            return envs.get(args[-1], "") if args[0] == "ps" else ""
+
+        with patch("tmux_agent_switcher.notifications.context._tmux_cmd", side_effect=fake_tmux_cmd), \
+             patch("tmux_agent_switcher.notifications.context.list_context_panes", return_value=self.live):
+            ctx = resolve_notification_context("Claude", {}, target_pane="%45", tag_session=False)
+
+        self.assertEqual(ctx["remote_clients"], [("/dev/remote", "xterm-256color")])
+        self.assertEqual(ctx["local_clients"], [("/dev/local", "com.mitchellh.ghostty")])
+
 
 class TestNotificationGatewayRegression(unittest.TestCase):
     def setUp(self):
         self.tmux_calls = []
         self.popen_calls = []
+        self.popen_input = []
+        # osascript unless a test installs terminal-notifier: the machine running the tests must not pick the path
+        which = patch("tmux_agent_switcher.notifications.gateway.shutil.which", return_value=None)
+        which.start()
+        self.addCleanup(which.stop)
 
     def _mock_run(self, cmd, *args, **kwargs):
         self.tmux_calls.append(cmd)
@@ -151,6 +172,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
     def _mock_popen(self, cmd, *args, **kwargs):
         self.popen_calls.append(cmd)
         m = MagicMock()
+        m.stdin.write.side_effect = lambda data: self.popen_input.append(data.decode("utf-8"))
         return m
 
     def test_focused_session_emits_no_banner_or_attention_marker(self):
@@ -180,6 +202,29 @@ class TestNotificationGatewayRegression(unittest.TestCase):
         osascript_arg = self.popen_calls[0][2]
         self.assertIn("🔵 Codex", osascript_arg)
         self.assertIn("misc:1.3", osascript_arg)
+
+    def test_banner_click_switches_a_local_client_to_the_pane(self):
+        # osascript's banner belongs to Script Editor, which a click opens. terminal-notifier runs a command on click
+        mock_ctx = {"pane": "%45", "location": "misc:1.3", "focused": False, "pane_tty": "", "client_tty": "/dev/fake-remote",
+                    "remote_clients": [("/dev/fake-remote", "xterm-256color")],
+                    "local_clients": [("/dev/fake-local", "com.mitchellh.ghostty")]}
+        tools = {"terminal-notifier": "/opt/homebrew/bin/terminal-notifier", "tmux": "/opt/homebrew/bin/tmux"}
+        with patch("tmux_agent_switcher.notifications.gateway.resolve_notification_context", return_value=mock_ctx), \
+             patch("tmux_agent_switcher.notifications.gateway._tmux_option", side_effect=lambda k, d: "desktop" if "notify" in k else "on"), \
+             patch("tmux_agent_switcher.notifications.gateway.shutil.which", side_effect=tools.get), \
+             patch.dict(os.environ, {"TMUX": "/private/tmp/tmux-501/default,123,0"}), \
+             patch("subprocess.run", side_effect=self._mock_run), \
+             patch("subprocess.Popen", side_effect=self._mock_popen), \
+             patch("platform.system", return_value="Darwin"):
+            handle_notify("Codex", "(done)", target_pane="%45")
+
+        args = self.popen_calls[0]
+        self.assertEqual(args[0], tools["terminal-notifier"])
+        # The pane's client is remote, so the click switches the local one and brings its app forward
+        self.assertEqual(args[args.index("-execute") + 1],
+                         "/opt/homebrew/bin/tmux -S /private/tmp/tmux-501/default switch-client -c /dev/fake-local -t %45")
+        self.assertEqual(args[args.index("-activate") + 1], "com.mitchellh.ghostty")
+        self.assertEqual(self.popen_input, ["(done)"])  # as -message, "(done)" parses as a plist and shows nothing
 
     def test_border_and_flag_are_written_in_one_tmux_call(self):
         # pane-focus-in clears only a pane whose flag it sees: written apart, a timed-out flag write strands the border

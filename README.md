@@ -104,7 +104,9 @@ set -g @agent-switcher-preview-width '58%'
 set -g @agent-switcher-mark-input 'on'
 
 # System-level notifications (default: none)
-# Options: none (default, 0 spam), bell, desktop (macOS osascript), passthrough (OSC 9), all
+# Options: none (default, 0 spam), bell, desktop (macOS banner), passthrough (OSC 9), all
+# With terminal-notifier installed (brew install terminal-notifier), clicking the banner takes you to the agent's
+# pane. Without it the banner comes from osascript, and macOS opens Script Editor when you click it.
 # Clients attached over SSH get OSC 9 in any mode but none/bell. If your local terminal runs tmux,
 # allow passthrough in the ssh pane: tmux set -p allow-passthrough all (all = also while it is hidden)
 set -g @agent-switcher-notify 'none'
