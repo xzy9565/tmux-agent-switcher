@@ -336,7 +336,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
                    side_effect=lambda mark, wait_s, payload, *a: dispatched.append((mark, wait_s, payload["hold_s"], payload["held"]))), \
              patch("subprocess.run", side_effect=self._mock_run), \
              patch("subprocess.Popen", side_effect=self._mock_popen):
-            settled = {"hook_event_name": "Stop", "settled": True, "settle_mark": "2", "hold_s": 1800.0,
+            settled = {"hook_event_name": "Stop", "settled": True, "settle_mark": "1", "hold_s": 1800.0,
                        "transcript_path": os.path.join(tmp, "t.jsonl"), "last_assistant_message": "Watcher started"}
             with open(settled["transcript_path"], "w") as f:
                 f.write('{"type":"user","uuid":"1"}\n{"type":"assistant","uuid":"2"}\n')
@@ -345,7 +345,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
                            return_value={"pane": "%45", "location": "misc:1.3", "focused": focused, "pane_tty": "", "client_tty": ""}):
                     handle_notify("Claude", stdin_data=json.dumps(settled))
 
-        self.assertEqual(dispatched, [("2", 1800.0, 0, True)])  # only the unseen turn waits out the hold, once
+        self.assertEqual(dispatched, [("1", 1800.0, 0, True)])  # only the unseen turn waits out the hold, once
         # Neither is marked or bannered before then. The held one is flagged, so reaching its pane can drop it
         self.assertEqual(self.tmux_calls, [["tmux", "set", "-p", "-t", "%45", "@pane-alert-held", "1"]])
         self.assertEqual(self.popen_calls, [])
@@ -365,7 +365,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
              patch("subprocess.run", side_effect=run), \
              patch("subprocess.Popen", side_effect=self._mock_popen), \
              patch("platform.system", return_value="Darwin"):
-            held = {"hook_event_name": "Stop", "settled": True, "settle_mark": "2", "hold_s": 0, "held": True,
+            held = {"hook_event_name": "Stop", "settled": True, "settle_mark": "1", "hold_s": 0, "held": True,
                     "transcript_path": os.path.join(tmp, "t.jsonl"), "last_assistant_message": "Watcher started"}
             with open(held["transcript_path"], "w") as f:
                 f.write('{"type":"user","uuid":"1"}\n{"type":"assistant","uuid":"2"}\n')

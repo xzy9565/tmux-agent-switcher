@@ -1105,7 +1105,7 @@ class TestNotificationSubsystem(unittest.TestCase):
             f.write(json.dumps({"type": "cost-state"}) + "\n")
             f_path = f.name
         try:
-            self.assertEqual(_get_claude_last_turn_uuid(f_path), "a-456")
+            self.assertEqual(_get_claude_last_turn_uuid(f_path), "u-123")  # the reply may land after Stop hooks run
         finally:
             os.unlink(f_path)
 
@@ -1129,7 +1129,7 @@ class TestNotificationSubsystem(unittest.TestCase):
                 handle_notify("Claude", "Done", target_pane="%1", stdin_data=json.dumps(payload))
                 mock_dispatch.assert_called_once()
                 args, _ = mock_dispatch.call_args
-                self.assertEqual(args[0], "a-2")  # mark
+                self.assertEqual(args[0], "u-1")  # mark
                 self.assertEqual(args[1], 3.0)    # wait_s: the settle first, whose focus check decides the hold
                 self.assertEqual(args[2]["hold_s"], 1800.0)  # then held for 30m if the turn went unseen
         finally:
@@ -1155,7 +1155,7 @@ class TestNotificationSubsystem(unittest.TestCase):
                 handle_notify("Claude", "Done", target_pane="%1", stdin_data=json.dumps(payload))
                 mock_dispatch.assert_called_once()
                 args, _ = mock_dispatch.call_args
-                self.assertEqual(args[0], "a-2") # mark
+                self.assertEqual(args[0], "u-1") # mark
                 self.assertEqual(args[1], 3.0)   # wait_s (settle 3s only, not held for 30m!)
                 self.assertEqual(args[2]["hold_s"], 0.0)
         finally:
@@ -1191,13 +1191,22 @@ class TestNotificationSubsystem(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             tp = os.path.join(d, "t.jsonl")
             with open(tp, "w") as f:
-                f.write('{"type":"user","uuid":"u-1"}\n{"type":"assistant","uuid":"u-2"}\n')
+                f.write('{"type":"user","uuid":"u-1"}\n')  # Stop hooks run before the turn's reply is written
+            stop = {"hook_event_name": "Stop", "transcript_path": tp, "last_assistant_message": "Done"}
+            with patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+                 patch.object(gateway, "_dispatch_claude_settle_daemon") as settle:
+                gateway.handle_notify(stdin_data=json.dumps(stop))
+            mark, _, settled = settle.call_args[0][:3]
+            with open(tp, "a") as f:
+                f.write('{"type":"assistant","uuid":"a-1"}\n')  # the reply lands ~75ms later
             with patch.object(gateway, "resolve_notification_context", return_value={"pane": "", "location": ""}) as resolve, \
                  patch.object(gateway, "_tmux_option", return_value="none"):
-                for mark in ("u-2", "u-1"):  # unchanged transcript notifies; a newer turn since the mark does not
-                    gateway.handle_notify(stdin_data=json.dumps(
-                        {"hook_event_name": "Stop", "settled": True, "settle_mark": mark, "transcript_path": tp}))
-        self.assertEqual(resolve.call_count, 1)
+                gateway.handle_notify(stdin_data=json.dumps(dict(settled, settled=True, settle_mark=mark)))
+                self.assertEqual(resolve.call_count, 1)  # its own reply landing is no newer turn: it notifies
+                with open(tp, "a") as f:
+                    f.write('{"type":"user","uuid":"u-2"}\n{"type":"assistant","uuid":"a-2"}\n')
+                gateway.handle_notify(stdin_data=json.dumps(dict(settled, settled=True, settle_mark=mark)))
+                self.assertEqual(resolve.call_count, 1)  # a newer turn since the mark does not
 
     def test_notify_tolerates_unexpected_payload_shapes(self):
         # A non-object payload or a bare-string permission_request used to raise and exit 1 inside the hook

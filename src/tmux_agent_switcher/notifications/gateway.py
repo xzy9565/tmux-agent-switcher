@@ -93,7 +93,9 @@ def _check_agy_waiting(conv_id: str) -> bool:
 
 
 def _get_claude_last_turn_uuid(transcript_path: str) -> Optional[str]:
-    """Extract uuid of the transcript's last user/assistant entry."""
+    """Uuid of the transcript's last user entry, which every new turn adds: a prompt, queued input, or a task,
+    teammate or cron message. Not the last assistant entry: Stop hooks run before Claude Code writes the turn's own
+    final reply (it lands ~75ms later), so a mark taken from it went stale and the settled alert was dropped."""
     if not transcript_path or not os.path.isfile(transcript_path):
         return None
     try:
@@ -101,7 +103,7 @@ def _get_claude_last_turn_uuid(transcript_path: str) -> Optional[str]:
         for line in reversed(lines):
             try:
                 d = json.loads(line)
-                if d.get("type") in ("user", "assistant") and d.get("uuid"):
+                if d.get("type") == "user" and d.get("uuid"):
                     return str(d["uuid"])
             except Exception:
                 continue
