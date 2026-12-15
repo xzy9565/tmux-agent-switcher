@@ -252,7 +252,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
         for cmd in flag_calls:
             self.assertIn("pane-border-style", cmd)
             self.assertIn("pane-active-border-style", cmd)
-            self.assertEqual(cmd.count(";"), 2)  # a three-command list: unseparated, tmux rejects the whole call
+            self.assertEqual(cmd.count(";"), cmd.count("set") - 1)  # one command list: unseparated, tmux rejects the whole call
         self.assertFalse(any("pane-border-style" in cmd and "@pane-needs-input" not in cmd for cmd in self.tmux_calls))
 
     def test_unresolved_context_does_not_create_bogus_location_or_mark_wrong_pane(self):
@@ -297,7 +297,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli", "AGENT_NOTIFY_SETTLE_S": "3", "AGENT_NOTIFY_HOLD_S": "1800"}), \
              patch("tmux_agent_switcher.notifications.gateway._dispatch_claude_settle_daemon",
-                   side_effect=lambda mark, wait_s, *a: waits.append(wait_s)):
+                   side_effect=lambda mark, wait_s, payload, *a: waits.append(payload["hold_s"])):
             stop["transcript_path"] = os.path.join(tmp, "t.jsonl")
             for extra in ([], [("assistant", resend)]):
                 turns = [("assistant", spawn), ("user", idle.format("a")), ("user", idle.format("b"))] + extra
@@ -306,7 +306,7 @@ class TestNotificationGatewayRegression(unittest.TestCase):
                     f.writelines(json.dumps({"type": r, "uuid": str(i), "message": {"content": c}}, separators=(",", ":")) + "\n" for i, (r, c) in enumerate(turns))
                 handle_notify("Claude", stdin_data=json.dumps(stop))
 
-        self.assertEqual(waits, [3.0, 1800.0])
+        self.assertEqual(waits, [0.0, 1800.0])
 
     def test_watched_turn_end_leaves_nothing_to_alert_later(self):
         # A reply you watched arrive is seen, answered or not: nothing is held back to raise once you leave the pane
@@ -324,6 +324,64 @@ class TestNotificationGatewayRegression(unittest.TestCase):
 
         self.assertEqual(self.tmux_calls, [])  # no border, and no pane option to raise one from later
         self.assertEqual(self.popen_calls, [])
+
+    def test_watched_turn_end_holds_nothing_for_later(self):
+        # Background work holds a turn's alert for Claude to wake. Checking focus only once the hold ran out raised
+        # a banner for a reply read 30 minutes before; the settle's check decides instead
+        dispatched = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+             patch("tmux_agent_switcher.notifications.gateway._tmux_option", side_effect=lambda k, d: "all" if "notify" in k else "on"), \
+             patch("tmux_agent_switcher.notifications.gateway._dispatch_claude_settle_daemon",
+                   side_effect=lambda mark, wait_s, payload, *a: dispatched.append((mark, wait_s, payload["hold_s"], payload["held"]))), \
+             patch("subprocess.run", side_effect=self._mock_run), \
+             patch("subprocess.Popen", side_effect=self._mock_popen):
+            settled = {"hook_event_name": "Stop", "settled": True, "settle_mark": "2", "hold_s": 1800.0,
+                       "transcript_path": os.path.join(tmp, "t.jsonl"), "last_assistant_message": "Watcher started"}
+            with open(settled["transcript_path"], "w") as f:
+                f.write('{"type":"user","uuid":"1"}\n{"type":"assistant","uuid":"2"}\n')
+            for focused in (True, False):
+                with patch("tmux_agent_switcher.notifications.gateway.resolve_notification_context",
+                           return_value={"pane": "%45", "location": "misc:1.3", "focused": focused, "pane_tty": "", "client_tty": ""}):
+                    handle_notify("Claude", stdin_data=json.dumps(settled))
+
+        self.assertEqual(dispatched, [("2", 1800.0, 0, True)])  # only the unseen turn waits out the hold, once
+        # Neither is marked or bannered before then. The held one is flagged, so reaching its pane can drop it
+        self.assertEqual(self.tmux_calls, [["tmux", "set", "-p", "-t", "%45", "@pane-alert-held", "1"]])
+        self.assertEqual(self.popen_calls, [])
+
+    def test_reaching_the_pane_during_the_hold_drops_its_alert(self):
+        # Reading a held reply and leaving answered it: the alert at the end of the hold called you back for nothing
+        flag = {"value": ""}
+        def run(cmd, *args, **kwargs):
+            m = self._mock_run(cmd)
+            m.stdout = flag["value"] if "@pane-alert-held" in cmd else ""
+            return m
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli"}), \
+             patch("tmux_agent_switcher.notifications.gateway.resolve_notification_context",
+                   return_value={"pane": "%45", "location": "misc:1.3", "focused": False, "pane_tty": "", "client_tty": ""}), \
+             patch("tmux_agent_switcher.notifications.gateway._tmux_option", side_effect=lambda k, d: "all" if "notify" in k else "on"), \
+             patch("subprocess.run", side_effect=run), \
+             patch("subprocess.Popen", side_effect=self._mock_popen), \
+             patch("platform.system", return_value="Darwin"):
+            held = {"hook_event_name": "Stop", "settled": True, "settle_mark": "2", "hold_s": 0, "held": True,
+                    "transcript_path": os.path.join(tmp, "t.jsonl"), "last_assistant_message": "Watcher started"}
+            with open(held["transcript_path"], "w") as f:
+                f.write('{"type":"user","uuid":"1"}\n{"type":"assistant","uuid":"2"}\n')
+            handle_notify("Claude", stdin_data=json.dumps(held))  # pane-focus-in's clear took the flag
+            self.assertFalse(any("fg=yellow" in cmd for cmd in self.tmux_calls))
+            self.assertEqual(self.popen_calls, [])
+
+            flag["value"] = "1\n"  # never reached: the hold ends in the alert
+            handle_notify("Claude", stdin_data=json.dumps(held))
+            self.assertTrue(any("fg=yellow" in cmd for cmd in self.tmux_calls))
+            self.assertEqual(len(self.popen_calls), 1)
+
+        with patch("subprocess.run", side_effect=self._mock_run), patch("subprocess.Popen"):
+            handle_clear("%45")
+        # clear, which pane-focus-in runs, takes the flag
+        self.assertEqual(self.tmux_calls[-1][-5:], ["set", "-pu", "-t", "%45", "@pane-alert-held"])
 
     def test_explicit_force_still_notifies(self):
         mock_ctx = {"pane": "%45", "location": "misc:1.3", "focused": True, "pane_tty": "", "client_tty": ""}

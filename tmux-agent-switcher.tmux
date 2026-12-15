@@ -61,9 +61,10 @@ main() {
     if [ "$hook_enabled" = "on" ]; then
         # A pane's alert mark clears when it gains focus, however you get there: select-pane, last-pane,
         # the popup, a window/session switch, or back from another app. Needs focus-events, as does focus suppression.
-        # The guard skips the spawn on the far more common focus change with nothing to clear (notify sets the mark).
+        # The guard skips the spawn on the far more common focus change with nothing to clear (notify sets the mark,
+        # or flags an alert it holds while background work runs: reaching the pane then drops it).
         tmux set -s focus-events on
-        tmux set-hook -g pane-focus-in "if -F '#{@pane-needs-input}' { run-shell '$BIN clear #{pane_id} >/dev/null 2>&1 || true' }"
+        tmux set-hook -g pane-focus-in "if -F '#{@pane-needs-input}#{@pane-alert-held}' { run-shell '$BIN clear #{pane_id} >/dev/null 2>&1 || true' }"
     fi
 }
 

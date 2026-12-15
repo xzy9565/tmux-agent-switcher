@@ -2311,7 +2311,8 @@ def handle_clear(pane_id: str) -> None:
         # 1s, as for the mark in handle_notify: under load the call can take longer than 0.2s
         subprocess.run(["tmux", "set", "-pu", "-t", pane_id, "pane-border-style", ";",
                         "set", "-pu", "-t", pane_id, "pane-active-border-style", ";",
-                        "set", "-pu", "-t", pane_id, "@pane-needs-input"], capture_output=True, timeout=1.0)
+                        "set", "-pu", "-t", pane_id, "@pane-needs-input", ";",
+                        "set", "-pu", "-t", pane_id, "@pane-alert-held"], capture_output=True, timeout=1.0)
     except Exception:
         pass
     # Reaching the pane answers its banner too: take it out of Notification Center (handle_notify groups it by pane)
@@ -2475,11 +2476,14 @@ def handle_notify(
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-") and "hook_event_name" in payload:
         return
 
-    # Claude Code Stop hold and settle suppression:
+    # Claude Code Stop settle and hold suppression:
     # 1. Settle: Queued input or fast next-turn results start immediately after Stop,
     #    so settle AGENT_NOTIFY_SETTLE_S (default 3s) first to avoid alert during turn overlap.
     # 2. Hold: While background work is in flight (.background_tasks non-empty), Claude wakes itself
-    #    when it lands, so hold AGENT_NOTIFY_HOLD_S (default 1800s) unless the reply asks a question (?).
+    #    when it lands, so a turn still unseen when the settle runs out holds its alert AGENT_NOTIFY_HOLD_S
+    #    (default 1800s) unless the reply asks a question (?). One you watched end was seen and holds nothing, and
+    #    reaching the pane during the hold drops it: focus checked only once the hold ran out raised banners for
+    #    replies read half an hour before.
     #    An idle teammate stays listed but never wakes Claude, so it doesn't hold.
     # The settle/hold sleeper woke up: a turn that started since it was spawned makes this alert stale
     if payload.get("settled") and payload.get("settle_mark"):
@@ -2496,19 +2500,17 @@ def handle_notify(
         last_para = re.split(r'\n\s*\n', last_msg.rstrip())[-1] if last_msg else ""
         asks_question = bool(re.search(r'\?(\s|$|[*_`)"”’\'])', last_para))
 
-        held = False
         wait_s = float(os.environ.get("AGENT_NOTIFY_SETTLE_S", 3.0))
-        if len(bg_tasks) > 0 and not asks_question:
-            held = True
-            wait_s = float(os.environ.get("AGENT_NOTIFY_HOLD_S", 1800.0))
+        hold_s = float(os.environ.get("AGENT_NOTIFY_HOLD_S", 1800.0)) if bg_tasks and not asks_question else 0.0
 
         tp = payload.get("transcript_path", "")
         if tp and os.path.isfile(tp):
             mark = _get_claude_last_turn_uuid(tp)
-            if mark and wait_s > 0:
-                _dispatch_claude_settle_daemon(mark, wait_s, payload, agent_name, message, target_pane)
+            if mark and wait_s + hold_s > 0:
+                # The hold, if any, starts after the settle's focus check below
+                _dispatch_claude_settle_daemon(mark, wait_s, dict(payload, hold_s=hold_s), agent_name, message, target_pane)
                 return
-        if held:
+        if hold_s:
             return
 
     # Codex goal suppression
@@ -2611,6 +2613,26 @@ def handle_notify(
     # leave. Raising it on leaving without a reply called you back to replies you had read and needed no answer.
     if not force and is_focused:
         return
+
+    # Unseen when the settle ran out, and background work will wake Claude: hold the alert, dropped if a turn starts.
+    # Reaching the pane meanwhile is seeing the reply: pane-focus-in's clear unsets @pane-alert-held, and the hold ends
+    # quiet. Checking only for a new turn raised the alert for a reply read during the hold.
+    if payload.get("hold_s"):
+        try:
+            held = bool(pane) and subprocess.run(["tmux", "set", "-p", "-t", pane, "@pane-alert-held", "1"],
+                                                 capture_output=True, timeout=1.0).returncode == 0
+        except Exception:
+            held = False  # unflagged, the hold ends in the alert
+        _dispatch_claude_settle_daemon(payload.get("settle_mark", ""), float(payload["hold_s"]),
+                                       dict(payload, hold_s=0, held=held), agent_name, message, target_pane)
+        return
+    if payload.get("held") and pane:
+        try:
+            flag = subprocess.run(["tmux", "show", "-pqv", "-t", pane, "@pane-alert-held"], capture_output=True, text=True, timeout=1.0)
+            if flag.returncode == 0 and not flag.stdout.strip():
+                return
+        except Exception:
+            pass
 
     # Apply In-Tmux visual mark (Layer 2)
     if mark_input == "on" and pane:

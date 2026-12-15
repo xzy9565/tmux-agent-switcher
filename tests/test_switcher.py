@@ -1130,7 +1130,8 @@ class TestNotificationSubsystem(unittest.TestCase):
                 mock_dispatch.assert_called_once()
                 args, _ = mock_dispatch.call_args
                 self.assertEqual(args[0], "a-2")  # mark
-                self.assertEqual(args[1], 1800.0) # wait_s (held for 30m)
+                self.assertEqual(args[1], 3.0)    # wait_s: the settle first, whose focus check decides the hold
+                self.assertEqual(args[2]["hold_s"], 1800.0)  # then held for 30m if the turn went unseen
         finally:
             os.unlink(f_path)
 
@@ -1156,6 +1157,7 @@ class TestNotificationSubsystem(unittest.TestCase):
                 args, _ = mock_dispatch.call_args
                 self.assertEqual(args[0], "a-2") # mark
                 self.assertEqual(args[1], 3.0)   # wait_s (settle 3s only, not held for 30m!)
+                self.assertEqual(args[2]["hold_s"], 0.0)
         finally:
             os.unlink(f_path)
 
