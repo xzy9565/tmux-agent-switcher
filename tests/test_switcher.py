@@ -723,6 +723,23 @@ class TestCursorAdapter(unittest.TestCase):
 
 
 class TestAntigravityAdapter(unittest.TestCase):
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "reads open files through macOS libproc")
+    def test_running_conversation_found_through_the_lock_agy_holds(self):
+        # The launcher tags a pane only when it resumes a conversation: a plain `agy`, or a conversation switched to
+        # inside agy, showed 💤 idle while it ran. agy holds presence/<id>.lock on the conversation it has open
+        import tempfile
+        held, tagged = "11111111-2222-3333-4444-555555555555", "99999999-8888-7777-6666-555555555555"
+        state = {"agy_titles": {held: ("Running one", 1), tagged: ("Old one", 0)}, "tree": {}, "my_pid": ""}
+        pane = lambda tag: PaneContext(pane_id="%1", pid=str(os.getpid()), current_command="agy", title="host", agy_tag=tag)
+        with tempfile.TemporaryDirectory() as d:
+            presence = os.path.join(d, "antigravity-cli", "presence")
+            os.makedirs(presence)
+            with open(os.path.join(presence, held + ".lock"), "w"):  # held open, as by the pane's agy (this process here)
+                for tag in ("", tagged):  # never tagged, or still tagged with the conversation it left
+                    _, _, _, _, title, running = AntigravityAdapter().get_status(pane(tag), "", "", state)
+                    self.assertEqual((title, running), ("Running one", True))
+        self.assertEqual(AntigravityAdapter().get_status(pane(tagged), "", "", state)[4], "Old one")  # none held: the tag stands
+
     def test_previews_show_uncut_replies_and_every_recent_turn(self):
         # agy cuts long fields out of transcript.jsonl and keeps them in transcript_full.jsonl, where uncut tool output
         # (1 MB per call here) leaves a byte window of the file with less than one turn

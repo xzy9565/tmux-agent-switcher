@@ -1,6 +1,8 @@
 """Google Antigravity (AGY) / Gemini adapter."""
 
 import collections
+import ctypes
+import functools
 import os
 import re
 import time
@@ -8,7 +10,41 @@ from typing import Dict, List, Optional, Tuple, Any
 from ..core.types import PaneContext, PreviewResult
 from ..core.config import C_AGY
 from ..formatters.bubbles import format_turns
-from .base import BaseAgentAdapter, read_tail_lines, extract_duck_turns, get_real_dialogue_time, live_tag, FULL_HISTORY_MAX_BYTES
+from .base import BaseAgentAdapter, pane_pids, read_tail_lines, extract_duck_turns, get_real_dialogue_time, live_tag, FULL_HISTORY_MAX_BYTES
+
+# While a conversation is open, agy holds presence/<id>.lock: it is how agy warns "Conversation already open"
+PRESENCE_LOCK = re.compile(r"/antigravity-cli/presence/([0-9a-fA-F-]{36})\.lock$")
+
+
+@functools.lru_cache(maxsize=None)
+def _libproc() -> Any:
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+    lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    lib.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+    return lib
+
+
+def open_files(pid: str) -> List[str]:
+    """Paths a process has open, read through libproc as lsof does: lsof itself takes 0.1-2s a process.
+    ponytail: macOS only; elsewhere [] (the pane tag stands), read /proc/<pid>/fd if agy runs there."""
+    try:
+        lib = _libproc()
+        size = lib.proc_pidinfo(int(pid), 1, 0, None, 0)  # PROC_PIDLISTFDS: the bytes its (fd, type) pairs need
+        fds = (ctypes.c_int32 * (max(size, 0) // 4 + 64))()  # room for a few opened meanwhile
+        size = lib.proc_pidinfo(int(pid), 1, 0, fds, ctypes.sizeof(fds))
+        info = ctypes.create_string_buffer(1200)  # struct vnode_fdinfowithpath, which ends in its 1024-byte path
+        return [info.raw[-1024:].split(b"\0", 1)[0].decode("utf-8", "replace")
+                for i in range(0, size // 4 - 1, 2)  # a vnode (type 1), described by PROC_PIDFDVNODEPATHINFO (2)
+                if fds[i + 1] == 1 and lib.proc_pidfdinfo(int(pid), fds[i], 2, info, 1200) == 1200]
+    except Exception:
+        return []
+
+
+def open_conversation(pids: List[str], known: str) -> str:
+    """The conversation the pane's agy has open. The launcher's pane tag misses a plain `agy` (never tagged) and one
+    switched to inside agy (the tag stays on the old one), and either showed 💤 idle while it ran."""
+    held = sorted({c for pid in pids for f in open_files(pid) for c in PRESENCE_LOCK.findall(f)})
+    return known if not held or known in held else held[0]
 
 # agy logs each conversation twice, line for line: transcript.jsonl cuts the middle out of long fields ("<truncated N bytes>",
 # which broke bold and links in previews), transcript_full.jsonl keeps them. Its uncut tool output outweighs the turns many
@@ -50,7 +86,7 @@ class AntigravityAdapter(BaseAgentAdapter):
     ) -> Tuple[str, str, int, float, str, bool]:
         agy_titles = shared_state.get("agy_titles", {})
         m = re.search(r"--conversation[=\s]+([0-9a-fA-F\-]{36})", full_desc)
-        cid = pane.agy_tag or (m.group(1) if m else "")
+        cid = open_conversation(pane_pids(pane, shared_state), pane.agy_tag or (m.group(1) if m else ""))
         mtime = 0.0
         rank = 2
         status = "💤 idle"
@@ -87,7 +123,7 @@ class AntigravityAdapter(BaseAgentAdapter):
     ) -> Optional[PreviewResult]:
         disp_t = re.sub(r"^[✳*★☆✦✧⠀-⣿\s]+", "", pane.title).strip()
         m = re.search(r"--conversation[=\s]+([0-9a-fA-F\-]{36})", full_desc)
-        cid = pane.agy_tag or (m.group(1) if m else "")
+        cid = open_conversation(desc_pids, pane.agy_tag or (m.group(1) if m else ""))
 
         if not cid:
             agy_map = os.path.expanduser("~/.tmux/resurrect/agy_session_map.txt")
