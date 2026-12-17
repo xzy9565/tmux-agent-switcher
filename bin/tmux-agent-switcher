@@ -2244,8 +2244,10 @@ def resolve_agent_pane(
         if pane:
             return pane
 
+    # agy runs its hooks itself, so the hook's $TMUX_PANE is agy's own pane. The launcher's tag is only the fallback:
+    # it misses a plain `agy` and stays on the old conversation after a switch inside agy, so such alerts had no pane.
     conversation = payload.get("conversationId")
-    if conversation:
+    if conversation and not lookup(inherited):
         tagged = []
         for line in _tmux_cmd(["tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{@agy-session-id}"]).splitlines():
             fields = line.split("\t")

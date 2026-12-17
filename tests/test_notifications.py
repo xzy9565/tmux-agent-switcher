@@ -97,6 +97,13 @@ class TestPaneContextResolution(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertEqual(res["pane"], "%42")
 
+    def test_agy_alert_goes_to_the_pane_its_hook_runs_in(self):
+        # agy runs its Stop hook itself: $TMUX_PANE is its pane, untagged or with %42 still tagged from a switch
+        payload = {"conversationId": "conv-1", "hookEventName": "Stop"}
+        with patch("tmux_agent_switcher.notifications.context._tmux_cmd", return_value="%45\t\n%42\tconv-1\n"):
+            self.assertEqual(resolve_agent_pane("AGY", payload, self.live, {}, {}, inherited="%45")["pane"], "%45")
+            self.assertEqual(resolve_agent_pane("AGY", payload, self.live, {}, {}, inherited="")["pane"], "%42")
+
     def test_process_lookup_is_bounded_to_candidate_ttys(self):
         with patch("tmux_agent_switcher.notifications.context._tmux_cmd", return_value="100 1 test-current zsh\n") as run:
             result = get_pane_processes([self.current])
