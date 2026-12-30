@@ -157,7 +157,7 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
     if role not in USER_TAGS | AGENT_TAGS or text.lstrip().startswith(("<command-", "<local-command-")):
         return None
 
-    text = re.sub(r"<(ADDITIONAL_METADATA|system-reminder)>.*?</\1>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<(ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|system-reminder)>.*?</\1>", "", text, flags=re.DOTALL)
     # Claude's ! shell mode: a turn of its own (the agent replies to the output), its tags wrapping text inline
     text = re.sub(r"</?bash-(?:input|stdout|stderr)>", "", text)
     if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
