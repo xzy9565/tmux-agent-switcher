@@ -541,6 +541,18 @@ class TestDuckTurnsExtraction(unittest.TestCase):
             self.assertLess(len(extract_duck_turns(base.read_tail_lines(f.name, full=True), full=True)), 2)
             self.assertEqual(base.read_turns(f.name, claude.claude_says), turns)
 
+    def test_a_prompt_sent_while_claude_works_is_dialogue(self):
+        # Shape taken from real transcripts: it arrives mid-turn as an attachment. The same shape carries other agents' messages
+        from tmux_agent_switcher.adapters import claude
+        queued = lambda text, **more: json.dumps({"parentUuid": "p" * 36, "isSidechain": False, "attachment": {
+            "type": "queued_command", "prompt": text, "commandMode": "prompt", **more}, "type": "attachment"}, separators=(",", ":"))
+        said = lambda role, text: json.dumps({"type": role, "message": {"role": role, "content": text}}, separators=(",", ":"))
+        lines = [said("user", "build it"), said("assistant", "On it."), queued("and test it", origin={"kind": "human"}), said("assistant", "Done, tested."),
+                 queued("from another agent", origin={"kind": "peer"}), queued("task finished", commandMode="task-notification"), queued("thanks")]
+        self.assertEqual(extract_duck_turns(lines, full=True), [{"user": "build it", "assistant": "On it."},
+                                                                {"user": "and test it", "assistant": "Done, tested."}, {"user": "thanks", "assistant": ""}])
+        self.assertTrue(all(claude.claude_says(line.encode()) for line in lines[:4]))
+
     def test_claude_request_copies_and_task_notifications_are_not_dialogue(self):
         # Shapes taken from real Claude transcripts: request copies duplicate turns, notifications pose as YOU
         lines = [json.dumps(r) for r in (

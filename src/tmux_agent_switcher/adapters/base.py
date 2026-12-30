@@ -137,6 +137,13 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
             or d.get("type") == "api-request-blob"
             or (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "task-notification")):
         return None
+    # A prompt you send while Claude works reaches it mid-turn, as an attachment instead of a user record
+    queued = d.get("attachment")
+    if isinstance(queued, dict) and queued.get("type") == "queued_command":
+        sender = queued.get("origin")
+        if queued.get("commandMode") != "prompt" or (isinstance(sender, dict) and sender.get("kind") != "human"):
+            return None
+        d = {"type": "user", "content": queued.get("prompt")}
 
     msg = d.get("message") if isinstance(d.get("message"), dict) else d
     role = (msg.get("role") or d.get("type") or msg.get("type") or "").lower()

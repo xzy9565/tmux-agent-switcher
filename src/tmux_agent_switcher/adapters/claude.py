@@ -17,9 +17,9 @@ from .base import BaseAgentAdapter, read_tail_lines, read_turns, extract_duck_tu
 CLAUDE_PROJECTS = "~/.claude*/projects/*"
 
 # A record names its speaker near its start. Tool results are records of the user, too, and most of Claude's only call a tool
-CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant)"')
+CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant|queued_command)"')
 CLAUDE_TOOL_RESULT = re.compile(rb'"type": ?"tool_result"')
-CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"content": ?"')
+CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"(?:content|prompt)": ?"')
 
 
 def claude_says(line: bytes) -> bool:

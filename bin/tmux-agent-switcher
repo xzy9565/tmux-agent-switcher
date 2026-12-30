@@ -832,6 +832,13 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
             or d.get("type") == "api-request-blob"
             or (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "task-notification")):
         return None
+    # A prompt you send while Claude works reaches it mid-turn, as an attachment instead of a user record
+    queued = d.get("attachment")
+    if isinstance(queued, dict) and queued.get("type") == "queued_command":
+        sender = queued.get("origin")
+        if queued.get("commandMode") != "prompt" or (isinstance(sender, dict) and sender.get("kind") != "human"):
+            return None
+        d = {"type": "user", "content": queued.get("prompt")}
 
     msg = d.get("message") if isinstance(d.get("message"), dict) else d
     role = (msg.get("role") or d.get("type") or msg.get("type") or "").lower()
@@ -1349,9 +1356,9 @@ class CommandCodeAdapter(BaseAgentAdapter):
 CLAUDE_PROJECTS = "~/.claude*/projects/*"
 
 # A record names its speaker near its start. Tool results are records of the user, too, and most of Claude's only call a tool
-CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant)"')
+CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant|queued_command)"')
 CLAUDE_TOOL_RESULT = re.compile(rb'"type": ?"tool_result"')
-CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"content": ?"')
+CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"(?:content|prompt)": ?"')
 
 def claude_says(line: bytes) -> bool:
     """Whether a transcript line may hold words of the user or of Claude."""
