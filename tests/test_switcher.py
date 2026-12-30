@@ -1,5 +1,6 @@
 """Unit tests for tmux-agent-switcher core, formatters, and adapters."""
 
+import datetime
 import json
 import os
 import sys
@@ -145,6 +146,22 @@ class TestListCommand(unittest.TestCase):
         self.assertIn("🔔 input", rows["misc:3.2"])
         cleared = {c.args[0][4] for c in tmux.call_args_list}
         self.assertEqual(cleared, {"misc:3.3"})
+
+    def test_background_work_shows_since_when_its_agent_is_done(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch, MagicMock
+        from tmux_agent_switcher import cli
+        now, tree, out = time.time(), MagicMock(tree={}, cmd_of={}, my_pid="1"), io.StringIO()
+        tree.get_descendants.return_value = tree.get_agent_heads.return_value = ""
+        def adapter(mtime, running):
+            return MagicMock(get_status=lambda *_: ("🟠 Claude", "", 1 if running else 2, mtime, "t", running))
+        with patch.object(cli, "list_all_panes", return_value=[PaneContext(pane_id=f"m:1.{i}", pid="1", current_command="claude", title="t") for i in range(4)]), \
+             patch.object(cli, "ProcessTree", return_value=tree), patch.object(cli, "index_shared_state", return_value={"now": now}), \
+             patch.object(cli, "resolve_adapter", side_effect=[adapter(now - 7 * 3600, "🐚 shell"), adapter(now - 5, True), adapter(now - 7 * 3600, True), adapter(now - 90, False)]), redirect_stdout(out):
+            cli.cmd_list(None)
+        rows = [ANSI_SEQ.sub("", line).split("\t") for line in out.getvalue().splitlines()]
+        self.assertEqual([(target[-1], *shown.split()[3:6]) for target, shown in rows], [("1", "⚡", "run", "5s"), ("0", "🐚", "shell", "7h"), ("2", "💤", "idle", "7h"), ("3", "💤", "idle", "1m")])
 
     def test_each_row_starts_with_its_exact_target_and_a_tab(self):
         # fzf's {1} is that hidden first field: a session name can hold spaces, which split rows on whitespace
@@ -1140,8 +1157,12 @@ class TestClaudeAdapter(unittest.TestCase):
              "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn"}},
             {"type": "user", "isCompactSummary": True, "timestamp": "2026-11-22T06:53:38Z",
              "message": {"role": "user", "content": "This session is being continued from a previous conversation..."}},
+            *({"type": "attachment", "timestamp": "2026-11-22T06:53:39Z", "attachment": {"type": "invoked_skills", "content": "x" * 100_000}} for _ in range(4)),
         )
-        self.assertFalse(claude_state(path)[1])
+        # Nobody said anything then, yet an hour after its last words every idle Claude jumped up the list; from 250 KB of attachments on,
+        # its age was even that of the file, which anything may touch
+        self.assertEqual(claude_state(path), (datetime.datetime(2026, 11, 22, 5, 58, 42, tzinfo=datetime.timezone.utc).timestamp(), False))
+
 
     def test_cli_idle_status_beats_transcript_inference(self):
         # A crashed or resumed turn can end on a tool_result; the live CLI reporting idle must win

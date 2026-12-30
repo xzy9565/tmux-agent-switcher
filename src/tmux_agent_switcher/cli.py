@@ -121,12 +121,10 @@ def cmd_list(args: argparse.Namespace) -> None:
         is_monitor = (adapter.name == "system-monitor")
         status = "💤 idle"
 
-        if running and (now - mtime < 1800):
-            if running == "🐚 shell":
-                status = running
-            else:
-                status = "⚡ run"
-            rank = 1
+        if running == "🐚 shell":  # its CLI says so itself, however long that takes
+            status, rank = running, 1
+        elif running and now - mtime < 1800:
+            status, rank = "⚡ run", 1
 
         if is_monitor:
             rank, age_str = 3, "LIVE"

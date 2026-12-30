@@ -1364,7 +1364,7 @@ def claude_says(line: bytes) -> bool:
     """Whether a transcript line may hold words of the user or of Claude."""
     return bool(CLAUDE_SPEAKER.search(line, 0, 1000) and not CLAUDE_TOOL_RESULT.search(line, 0, 1000) and CLAUDE_WORDS.search(line))
 
-def claude_state(fpath: str, max_bytes: int = 250000) -> Tuple[float, bool]:
+def claude_state(fpath: str, max_bytes: int = 1000000) -> Tuple[float, bool]:
     """
     Determine last dialogue timestamp and whether the turn is still open.
     A finished turn ends in stop_hook_summary or turn_duration.
@@ -1385,14 +1385,16 @@ def claude_state(fpath: str, max_bytes: int = 250000) -> Tuple[float, bool]:
         if not isinstance(d, dict):
             continue
         t = d.get("type")
-        if t == "system" and d.get("subtype") in ("stop_hook_summary", "turn_duration"):
+        # An idle session compacts itself after an hour: nobody said anything then, and what that writes can run to hundreds of KB
+        if d.get("isCompactSummary") or t == "system" and d.get("subtype") in ("stop_hook_summary", "turn_duration"):
             ended = True
+            continue
         if t not in ("user", "assistant") or not d.get("timestamp"):
             continue
         ts = datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
         m = d.get("message") or {}
         c = json.dumps(m.get("content"))
-        if ended or d.get("isMeta") or d.get("isCompactSummary") or "[Request interrupted" in c or c.startswith(("\"<command-", "\"<local-command-")):
+        if ended or d.get("isMeta") or "[Request interrupted" in c or c.startswith(("\"<command-", "\"<local-command-")):
             return ts, False
         return ts, t == "user" or m.get("stop_reason") in (None, "tool_use")
 
@@ -1552,7 +1554,7 @@ class ClaudeAdapter(BaseAgentAdapter):
             if st in ("busy", "shell"):  # the CLI only ever writes busy, shell, idle or waiting
                 rank = 1
                 running = "🐚 shell" if st == "shell" else True
-                if not mtime or (time.time() - mtime > 1800):
+                if st == "busy" and time.time() - mtime > 1800:  # one long step
                     mtime = time.time()
             elif st == "waiting":
                 rank = 0
@@ -2924,12 +2926,10 @@ def cmd_list(args: argparse.Namespace) -> None:
         is_monitor = (adapter.name == "system-monitor")
         status = "💤 idle"
 
-        if running and (now - mtime < 1800):
-            if running == "🐚 shell":
-                status = running
-            else:
-                status = "⚡ run"
-            rank = 1
+        if running == "🐚 shell":  # its CLI says so itself, however long that takes
+            status, rank = running, 1
+        elif running and now - mtime < 1800:
+            status, rank = "⚡ run", 1
 
         if is_monitor:
             rank, age_str = 3, "LIVE"
