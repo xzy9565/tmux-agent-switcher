@@ -54,6 +54,11 @@ SHELLS = ("zsh", "-zsh", "bash", "sh", "fish")
 
 
 ANSI_SEQ = re.compile(r"\033\]8;;[^\033]*\033\\|\033\[[0-9;]*[a-zA-Z]")
+# All a terminal acts on when it is pasted: CSI (\e[201~ ends a bracketed paste, so the rest runs as typed keys), OSC
+# (title, OSC 52, hyperlink), DCS/SOS/PM/APC strings, any other ESC sequence, and every C0/C1 control but \t and \n
+TERMINAL_CONTROLS = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
+)
 
 
 def char_width(c: str) -> int:
@@ -92,6 +97,12 @@ def str_display_width(s: str) -> int:
             if w:
                 total, last = total + w, w
     return total
+
+
+def age_text(seconds: float) -> str:
+    """How long that is, in its largest unit: 45s, 12m, 3h, 5d."""
+    s = max(0, int(seconds))
+    return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
 
 
 def pad_str(s: str, target_width: int) -> str:

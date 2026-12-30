@@ -118,10 +118,13 @@ def list_all_panes() -> List[PaneContext]:
         "#{pane_title}\t#{window_bell_flag}\t#{pane_active}\t#{window_active}\t#{@agy-session-id}\t"
         "#{@pane-needs-input}\t#{@command-code-session-id}\t#{@claude-session-id}\t#{pane_current_path}\t"
         "#{session_attached}\t#{@opencode-session-id}\t#{@omp-session-id}\t#{pane_tty}\t"
-        "#{pane_width}\t#{pane_height}"
+        "#{pane_width}\t#{pane_height}\t#{pane_id}\t#{pid}\t#{@pane-alert-held}\t#{alternate_on}"
     )
     try:
-        raw = subprocess.check_output(["tmux", "list-panes", "-a", "-F", fmt]).decode("utf-8", errors="ignore").splitlines()
+        for _ in range(3):  # a pane that takes tmux over 100 ms, on a Mac at its limits, loses the rest of its line
+            raw = subprocess.check_output(["tmux", "list-panes", "-a", "-F", fmt]).decode("utf-8", errors="ignore").splitlines()
+            if all(line.count("\t") > 20 for line in raw):
+                break
     except Exception:
         return []
 
@@ -129,12 +132,13 @@ def list_all_panes() -> List[PaneContext]:
     for line in raw:
         if not line.strip():
             continue
-        p = (line.split("\t") + [""] * 18)[:18]
+        p = (line.split("\t") + [""] * 22)[:22]
         panes.append(PaneContext(
             pane_id=p[0], pid=p[1], current_command=p[2], title=p[3], bell_flag=p[4],
             pane_active=p[5], window_active=p[6], agy_tag=p[7].strip(), pane_needs_input=p[8].strip(),
             cmd_code_sid=p[9].strip(), claude_sid=p[10].strip(), cwd=p[11], session_attached=p[12] or "1",
-            oc_tag=p[13].strip(), omp_tag=p[14].strip(), tty=p[15].strip(), width=p[16].strip(), height=p[17].strip()
+            oc_tag=p[13].strip(), omp_tag=p[14].strip(), tty=p[15].strip(), width=p[16].strip(), height=p[17].strip(), tmux_id=p[18].strip(),
+            server=p[19].strip(), pane_alert_held=p[20].strip(), alternate_on=p[21].strip()
         ))
     return panes
 

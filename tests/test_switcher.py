@@ -148,20 +148,20 @@ class TestListCommand(unittest.TestCase):
         self.assertEqual(cleared, {"misc:3.3"})
 
     def test_background_work_shows_since_when_its_agent_is_done(self):
-        import io
-        from contextlib import redirect_stdout
         from unittest.mock import patch, MagicMock
         from tmux_agent_switcher import cli
-        now, tree, out = time.time(), MagicMock(tree={}, cmd_of={}, my_pid="1"), io.StringIO()
+        now, tree = time.time(), MagicMock(tree={}, cmd_of={}, my_pid="1")
         tree.get_descendants.return_value = tree.get_agent_heads.return_value = ""
-        def adapter(mtime, running):
-            return MagicMock(get_status=lambda *_: ("🟠 Claude", "", 1 if running else 2, mtime, "t", running))
+        def adapter(mtime, running, since=0.0):
+            def status(pane, *_):
+                pane.since = since
+                return "🟠 Claude", "", 1 if running else 2, mtime, "t", running
+            return MagicMock(get_status=status)
         with patch.object(cli, "list_all_panes", return_value=[PaneContext(pane_id=f"m:1.{i}", pid="1", current_command="claude", title="t") for i in range(4)]), \
              patch.object(cli, "ProcessTree", return_value=tree), patch.object(cli, "index_shared_state", return_value={"now": now}), \
-             patch.object(cli, "resolve_adapter", side_effect=[adapter(now - 7 * 3600, "🐚 shell"), adapter(now - 5, True), adapter(now - 7 * 3600, True), adapter(now - 90, False)]), redirect_stdout(out):
-            cli.cmd_list(None)
-        rows = [ANSI_SEQ.sub("", line).split("\t") for line in out.getvalue().splitlines()]
-        self.assertEqual([(target[-1], *shown.split()[3:6]) for target, shown in rows], [("1", "⚡", "run", "5s"), ("0", "🐚", "shell", "7h"), ("2", "💤", "idle", "7h"), ("3", "💤", "idle", "1m")])
+             patch.object(cli, "resolve_adapter", side_effect=[adapter(now - 7 * 3600, "🐚 shell"), adapter(now - 5, True, now - 720), adapter(now - 7 * 3600, True), adapter(now - 90, False)]):
+            rows = [(r["pane"].pane_id[-1], r["status"], r["age"], round(now - r["since"])) for r in cli.pane_rows()]
+        self.assertEqual(rows, [("1", "⚡ run", "5s", 720), ("0", "🐚 shell", "7h", 25200), ("2", "💤 idle", "7h", 25200), ("3", "💤 idle", "1m", 90)])
 
     def test_each_row_starts_with_its_exact_target_and_a_tab(self):
         # fzf's {1} is that hidden first field: a session name can hold spaces, which split rows on whitespace
@@ -558,6 +558,19 @@ class TestDuckTurnsExtraction(unittest.TestCase):
             self.assertLess(len(extract_duck_turns(base.read_tail_lines(f.name, full=True), full=True)), 2)
             self.assertEqual(base.read_turns(f.name, claude.claude_says), turns)
 
+        # A server reads on from where it stopped: it must see the same turns, wherever the log ended meanwhile
+        with open(f.name, "wb"):
+            pass
+        for start in range(0, len(log), 777):
+            with open(f.name, "ab") as grows:
+                grows.write(log[start:start + 777])
+            seen = base.read_turns(f.name, claude.claude_says)
+            self.assertEqual(seen[:-1], turns[:max(0, len(seen) - 1)])
+        self.assertEqual(seen, turns)
+        with open(f.name, "wb") as other:  # and not the old ones once it is another log
+            other.write(log[:len(log) // 9])
+        self.assertEqual(base.read_turns(f.name, claude.claude_says), turns[:1])
+
     def test_what_agy_adds_to_a_prompt_is_not_what_you_said(self):
         prompt = ("<USER_REQUEST>\nfix it\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\n"
                   "The user changed setting `Model Selection` from None to X.\n</USER_SETTINGS_CHANGE>")
@@ -840,16 +853,33 @@ class TestAntigravityAdapter(unittest.TestCase):
         # inside agy, showed 💤 idle while it ran. agy holds presence/<id>.lock on the conversation it has open
         import tempfile
         held, tagged = "11111111-2222-3333-4444-555555555555", "99999999-8888-7777-6666-555555555555"
-        state = {"agy_titles": {held: ("Running one", 1), tagged: ("Old one", 0)}, "tree": {}, "my_pid": ""}
+        state = {"agy_titles": {held: ("Running one", 1, 1234.0), tagged: ("Old one", 0, 5678.0)}, "tree": {}, "my_pid": ""}
         pane = lambda tag: PaneContext(pane_id="%1", pid=str(os.getpid()), current_command="agy", title="host", agy_tag=tag)
         with tempfile.TemporaryDirectory() as d:
             presence = os.path.join(d, "antigravity-cli", "presence")
             os.makedirs(presence)
             with open(os.path.join(presence, held + ".lock"), "w"):  # held open, as by the pane's agy (this process here)
                 for tag in ("", tagged):  # never tagged, or still tagged with the conversation it left
-                    _, _, _, _, title, running = AntigravityAdapter().get_status(pane(tag), "", "", state)
-                    self.assertEqual((title, running), ("Running one", True))
-        self.assertEqual(AntigravityAdapter().get_status(pane(tagged), "", "", state)[4], "Old one")  # none held: the tag stands
+                    at = pane(tag)
+                    _, _, _, _, title, running = AntigravityAdapter().get_status(at, "", "", state)
+                    self.assertEqual((title, running, at.since), ("Running one", True, 1234.0))  # at work, it counts from your message
+        at = pane(tagged)
+        self.assertEqual((AntigravityAdapter().get_status(at, "", "", state)[4], at.since), ("Old one", 0))  # none held: the tag stands
+
+    def test_agys_database_tells_when_you_last_wrote(self):
+        import sqlite3
+        import tempfile
+        from unittest.mock import patch
+        from tmux_agent_switcher import cli
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"HOME": home}):
+            os.makedirs(os.path.join(home, ".gemini", "antigravity-cli"))
+            db = sqlite3.connect(os.path.join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"))
+            db.execute("CREATE TABLE conversation_summaries (conversation_id text, title text, not_fully_idle numeric, last_user_input_time datetime)")
+            db.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?)", [  # as AGY 1.6.5 writes them
+                ("a", "One", 1, "2026-12-29 17:52:31.502875+00:00"), ("b", "Two", 0, "2026-12-29 04:09:54.28612+00:00"), ("c", "Never", 0, "")])
+            db.commit()
+            db.close()
+            self.assertEqual(cli.index_shared_state()["agy_titles"], {"a": ("One", 1, 1798566751.0), "b": ("Two", 0, 1798517394.0), "c": ("Never", 0, 0.0)})
 
     def test_previews_show_uncut_replies_and_every_recent_turn(self):
         # agy cuts long fields out of transcript.jsonl and keeps them in transcript_full.jsonl, where uncut tool output
@@ -1116,7 +1146,7 @@ class TestClaudeAdapter(unittest.TestCase):
     def _transcript(self, *records):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
-            f.write("".join(json.dumps(r) + "\n" for r in records))
+            f.write("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records))
         self.addCleanup(os.unlink, f.name)
         return f.name
 
@@ -1161,8 +1191,64 @@ class TestClaudeAdapter(unittest.TestCase):
         )
         # Nobody said anything then, yet an hour after its last words every idle Claude jumped up the list; from 250 KB of attachments on,
         # its age was even that of the file, which anything may touch
-        self.assertEqual(claude_state(path), (datetime.datetime(2026, 11, 22, 5, 58, 42, tzinfo=datetime.timezone.utc).timestamp(), False))
+        self.assertEqual(claude_state(path)[:2], (datetime.datetime(2026, 11, 22, 5, 58, 42, tzinfo=datetime.timezone.utc).timestamp(), False))
 
+    def _since(self, status, prompted, *records):
+        """(since, mtime) of a pane whose log holds these records; its process is 9000 s old and its status 900 s."""
+        now, pane = time.time(), PaneContext(pane_id="%1", pid="101", current_command="claude", title="t")
+        path = self._transcript(*({"timestamp": datetime.datetime.fromtimestamp(now - ago, datetime.timezone.utc).isoformat().replace("+00:00", "Z"), **r} for ago, r in records))
+        session = {"sessionId": "sess-1", "status": status, "startedAt": (now - 9000) * 1000, "statusUpdatedAt": (now - 900) * 1000, **({"promptedAt": (now - prompted) * 1000} if prompted else {})}
+        mtime = self.adapter.get_status(pane, "", "", {"claude_idx": {"sess-1": path}, "cc_status": {"101": status}, "tree": {}, "my_pid": "999",
+                                                       "cc_sessions": {"7": {"sessionId": "other", "promptedAt": 9e12}, "101": session}})[3]
+        return round(now - (pane.since or mtime)), round(now - mtime)
+
+    def test_a_log_is_read_again_only_once_it_has_changed(self):
+        from unittest.mock import patch
+        from tmux_agent_switcher.adapters.base import get_real_dialogue_time
+        said = lambda second: {"type": "assistant", "timestamp": f"2026-11-22T05:58:{second}Z", "message": {"role": "assistant", "content": "Done.", "stop_reason": "end_turn"}}
+        for read in (claude_state, get_real_dialogue_time):
+            path = self._transcript(said("10"))
+            first = read(path)
+            with patch("builtins.open", side_effect=AssertionError("read again")):
+                self.assertEqual(read(path), first)
+            with open(path, "a") as f:
+                f.write(json.dumps(said("40")) + "\n")
+            time_of = lambda found: found[0] if isinstance(found, tuple) else found
+            self.assertEqual(time_of(read(path)) - time_of(first), 30, read.__name__)
+        self.assertEqual(claude_state("/nonexistent"), (0.0, False, True))
+
+    def test_since_when_you_and_a_pane_last_talked(self):
+        said = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}], "stop_reason": "end_turn"}}
+        you = {"type": "user", "message": {"role": "user", "content": "go"}, "origin": {"kind": "human"}, "promptSource": "typed"}
+        timer = {"type": "user", "message": {"role": "user", "content": "[HOURLY SWEEP]"}, "isMeta": True, "promptSource": "system"}
+        peer, task = {**timer, "origin": {"kind": "peer"}}, {**timer, "isMeta": False, "origin": {"kind": "task-notification"}}
+        queued = {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "and?", "commandMode": "prompt", "origin": {"kind": "human"}}}
+        read = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": json.dumps(peer)}]}}
+        for why, status, prompted, records, expected in (
+                ("its answer to you", "idle", 8000, [(8000, you), (7000, said)], (7000, 7000)),
+                ("a command in the background for hours: its last words were '0s' old", "shell", 8000, [(8000, you), (7000, said)], (7000, 7000)),
+                ("at work its records never stop: from the turn's start", "busy", 900, [(900, you), (5, read)], (900, 5)),
+                ("you wrote again meanwhile", "busy", 300, [(900, you), (300, queued), (5, read)], (300, 5)),
+                ("a background task woke it", "busy", 8000, [(8000, you), (7000, said), (900, task), (5, read)], (900, 5)),
+                ("one long step", "busy", 900, [(8000, you), (7000, read)], (900, 0)),
+                ("a timer of its own went off every hour, and led the list", "idle", 8000, [(8000, you), (7000, said), (3600, timer), (3500, said)], (8000, 3500)),
+                ("and works", "busy", 8000, [(8000, you), (7000, said), (900, timer), (5, read)], (8000, 5)),
+                ("another agent asked", "idle", 8000, [(8000, you), (7000, said), (3600, peer), (3500, said)], (8000, 3500)),
+                ("its own background task is news for whoever asked for it: you", "idle", 8000, [(8000, you), (7000, said), (3600, task), (3500, said)], (3500, 3500)),
+                ("so is the report of its own subagent, though marked like another agent's message", "idle", 8000,
+                 [(8000, you), (7000, said), (3600, {**peer, "origin": {"kind": "peer", "senderTaskId": "a1", "handback": True}}), (3500, said)], (3500, 3500)),
+                ("or a teammate's", "idle", 8000, [(8000, you), (7000, said), (3600, {"type": "user", "message": {"role": "user", "content": "<teammate-message>"}}), (3500, said)], (3500, 3500)),
+                ("or the timer", "idle", 8000, [(8000, you), (7000, timer), (6000, said), (3600, task), (3500, said)], (8000, 3500)),
+                ("you joined in", "idle", 3000, [(3600, timer), (3000, queued), (2900, said)], (2900, 2900)),
+                ("not written to since its process started", "idle", 0, [(3600, peer), (3500, said)], (9000, 3500)),
+                ("nor has it said anything since", "idle", 0, [(20000, peer), (19000, said)], (19000, 19000)),
+                ("an older Claude does not tell", "idle", 0, [(3600, {"type": "user", "message": {"role": "user", "content": "go"}}), (3500, said)], (3500, 3500))):
+            got = self._since(status, prompted, *records)
+            self.assertTrue(all(abs(x - y) < 5 for x, y in zip(got, expected)), f"{why}: {got} != {expected}")
+        pane = PaneContext(pane_id="%1", pid="101", current_command="claude", title="t")  # just started, nothing said, no log yet: it was last of all
+        session = {"sessionId": "sess-1", "status": "idle", "startedAt": 5000000}
+        self.assertEqual(self.adapter.get_status(pane, "", "", {"claude_idx": {}, "cc_status": {"101": "idle"}, "tree": {}, "my_pid": "999", "cc_sessions": {"101": session}})[3], 0)
+        self.assertEqual(pane.since, 5000)
 
     def test_cli_idle_status_beats_transcript_inference(self):
         # A crashed or resumed turn can end on a tool_result; the live CLI reporting idle must win

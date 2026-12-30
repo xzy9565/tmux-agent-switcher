@@ -35,6 +35,7 @@ MODULES_IN_ORDER = [
     ("adapters/registry.py", "Adapter Registry"),
     ("notifications/context.py", "Pane Context & Session Resolver"),
     ("notifications/gateway.py", "Universal Notification Gateway"),
+    ("web.py", "Phone View"),
     ("cli.py", "CLI Entrypoints & Subcommand Dispatcher"),
 ]
 

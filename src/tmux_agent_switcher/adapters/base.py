@@ -1,6 +1,7 @@
 """Base interface and parsing utilities for AI Agent adapters."""
 
 import datetime
+import functools
 import json
 import os
 import re
@@ -50,6 +51,24 @@ def read_tail_lines(filepath: str, max_bytes: int = 800000, full: bool = False) 
         return []
 
 
+def until_changed(read: Callable[..., Any]) -> Callable[..., Any]:
+    """Keeps what read finds in a file until the file changes: the phone view asks every 3 seconds."""
+    kept: Dict[str, Tuple[Any, Any]] = {}
+
+    @functools.wraps(read)
+    def again(path: str, *args: Any) -> Any:
+        try:
+            now = os.stat(path)
+        except OSError:
+            return read(path, *args)
+        file = now.st_ino, now.st_size, now.st_mtime_ns, args
+        if path not in kept or kept[path][0] != file:
+            kept[path] = file, read(path, *args)
+        return kept[path][1]
+    return again
+
+
+@until_changed
 def get_real_dialogue_time(filepath: str, max_bytes: int = 250000) -> float:
     """
     Extract the real timestamp of the most recent human prompt or agent reply.
@@ -190,17 +209,34 @@ def extract_duck_turns(lines: List[str], full: bool = False) -> List[Dict[str, s
     return pair_turns(map(said_in, reversed(lines)), full)
 
 
+_READ: Dict[str, Tuple[int, int, List[Tuple[str, str]]]] = {}  # log -> which file it was, how far it was read, what was said there
+
+
 def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str]]:
-    """Every turn of a log, whatever its size: just the words are kept, never its tool output."""
-    said = []
+    """Every turn of a log that only grows, whatever its size: just the words are kept, never its tool output, and a server
+    that asks again reads on from where it stopped."""
+    file, at, said = _READ.pop(path, (0, 0, []))
+    new, unfinished = [], None
     try:
         with open(path, "rb") as f:
+            now = os.fstat(f.fileno())
+            if now.st_ino != file or now.st_size < at:  # not the log it was
+                file, at, said = now.st_ino, 0, []
+            f.seek(at)
             for line in f:
-                if is_turn(line):
-                    said.append(said_in(line.decode("utf-8", errors="ignore")))
+                words = said_in(line.decode("utf-8", errors="ignore")) if is_turn(line) else None
+                if not line.endswith(b"\n"):  # still being written, or a log that ends without one: read again next time
+                    unfinished = words
+                    break
+                at += len(line)
+                if words:
+                    new.append(words)
     except OSError:
         return []
-    return pair_turns(reversed(said), full=True)
+    _READ[path] = file, at, said + new  # a list of its own: another request may be going through the old one
+    while len(_READ) > 100:
+        _READ.pop(next(iter(_READ)), None)
+    return pair_turns(reversed(said + new + [unfinished]), full=True)
 
 
 class BaseAgentAdapter:

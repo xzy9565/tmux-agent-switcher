@@ -13,6 +13,7 @@
 #   set -g @agent-switcher-mark-input 'on'      # Highlight input-needed pane with yellow border (on/off)
 #   set -g @agent-switcher-notify 'none'        # Notifications: none, bell, desktop, passthrough, all
 #   set -g @agent-switcher-hook 'on'            # Auto-register focus hooks that clear and raise alerts (on/off)
+#   set -g @agent-switcher-web 'off'            # Phone view on 127.0.0.1:8732 (on/off)
 # ==============================================================================
 
 CURRENT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -65,6 +66,11 @@ main() {
         # or flags an alert it holds while background work runs: reaching the pane then drops it).
         tmux set -s focus-events on
         tmux set-hook -g pane-focus-in "if -F '#{@pane-needs-input}#{@pane-alert-held}' { run-shell '$BIN clear #{pane_id} >/dev/null 2>&1 || true' }"
+    fi
+
+    # Phone view. Reloading tmux.conf starts a second one, which finds the port taken and exits.
+    if [ "$(get_tmux_option "@agent-switcher-web" "off")" = "on" ]; then
+        tmux run-shell -b "'$BIN' serve >/dev/null 2>&1 || true"
     fi
 }
 

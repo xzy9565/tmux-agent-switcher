@@ -81,12 +81,13 @@ class AntigravityAdapter(BaseAgentAdapter):
             if os.path.exists(tpath):
                 mtime = get_real_dialogue_time(tpath)
             if cid in agy_titles:
-                t, idle = agy_titles[cid]
+                t, idle, asked = agy_titles[cid]
                 disp_t = t
                 if idle:
                     status = "⚡ run"
                     rank = 1
                     running = True
+                    pane.since = asked
                 else:
                     status = "💤 idle"
 

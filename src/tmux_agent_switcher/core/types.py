@@ -24,7 +24,11 @@ class PaneContext:
     oc_tag: str = ""
     omp_tag: str = ""
     pane_needs_input: str = ""
+    pane_alert_held: str = ""  # "1": a reply not seen, whose alert waits because work in the background may bring more
+    tmux_id: str = ""  # %id: unlike pane_id it stays the same when windows are renumbered
+    server: str = ""  # tmux's own pid: a restarted tmux gives the same %ids to other panes
     alternate_on: str = ""  # "1": a program fills the screen (mactop, vim); what stands above it is the shell's, from before
+    since: float = 0.0  # when you and its agent last talked, where that is not simply when it last spoke
 
 
 @dataclass

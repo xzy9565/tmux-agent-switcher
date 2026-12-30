@@ -114,6 +114,9 @@ set -g @agent-switcher-notify 'none'
 
 # Automatically register the pane focus hook that clears alerts (default: on)
 set -g @agent-switcher-hook 'on'
+
+# A web page to read and answer your agents from the phone (default: off), see Phone View below
+set -g @agent-switcher-web 'off'
 ```
 
 ---
@@ -181,6 +184,39 @@ ln -sf ~/.tmux/plugins/tmux-agent-switcher/bin/tmux-agent-switcher ~/.local/bin/
 
 > [!NOTE]
 > All core interactive switching capabilities (`Prefix + Space`) work 100% out of the box without configuring any agent hooks. Hooks are strictly optional for automated alert clearance, yellow borders, and desktop notifications.
+
+---
+
+### 📱 Phone View (Optional)
+
+`tmux-agent-switcher serve` is a small web page for your phone. Its list starts with what you have not read, in bold with a red dot,
+and quotes what an agent asks. Below, the one you talked with last comes first; what a timer or another agent makes one say does not
+count. A ring turns beside those at work. The list keeps itself up to date within about 3 seconds, and pulling it down asks at once.
+A pane opens where the last exchange begins, with a message box, and an agent's menu becomes numbered buttons to tap. Your phone's
+own keyboard does the voice input.
+
+1. Start it with tmux: `set -g @agent-switcher-web 'on'`, then reload `~/.tmux.conf`. It listens on `127.0.0.1:8732` only.
+   After an update of the plugin, `pkill -f 'tmux-agent-switcher serve'` and reload once more.
+2. Bring it to your phone, never without a lock in front of it. Either way works:
+   - With [Tailscale](https://tailscale.com) on both: `tailscale serve --bg --tcp 8732 tcp://127.0.0.1:8732`
+   - Without a VPN on the phone: a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
+     to `http://127.0.0.1:8732`, its hostname behind a
+     [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+     login that lets in only you. Set `access.required: true` under the tunnel's `originRequest`, and it refuses whatever has not
+     passed that login.
+3. On the phone, open `http://<this machine's Tailscale IP>:8732/<secret>/`, or `https://<your hostname>/<secret>/`, and add it to
+   the Home Screen. The secret is in `~/.config/tmux-agent-switcher/web-secret`.
+
+> [!WARNING]
+> Whoever has that link can read every agent and type into it, which amounts to a shell on your machine. To lock it out,
+> delete the secret file and run `pkill -f 'tmux-agent-switcher serve'`; the next start makes a new one.
+
+A message goes only to an agent that is in the foreground of its pane, never to a shell, and Enter is pressed only once the text
+shows in the agent's input box, so a message can't answer a menu like "Do you trust this folder?" by accident. A tapped option is
+taken only while that very question is on the pane's screen. A draft you left in the input box on the desktop is sent along with
+your message. Opening a pane on the phone clears its yellow border, as going there does. Menus are read off the screen, tested
+with Claude Code and AGY; for any other, `>_` shows the terminal with ↑ ↓ ⏎ Esc. The terminal and monitors like `mactop` show in their
+own colours, scaled to the phone's width: spread two fingers or turn the phone to read the small print.
 
 ---
 
@@ -321,14 +357,16 @@ tmux-agent-switcher/
 │   │   ├── osc_7501.py            # OSC 7501 protocol interface stub
 │   │   ├── registry.py            # Ordered priority registry
 │   │   └── system_monitor.py      # Telemetry monitors
-│   └── notifications/
-│       ├── context.py             # Which pane and client an agent hook belongs to
-│       └── gateway.py             # notify / clear: borders, bells, desktop & OSC 9 alerts
+│   ├── notifications/
+│   │   ├── context.py             # Which pane and client an agent hook belongs to
+│   │   └── gateway.py             # notify / clear: borders, bells, desktop & OSC 9 alerts
+│   └── web.py                     # Phone view: page, server, typing into a pane
 ├── scripts/
 │   └── bundle.py                  # Standalone bundle compiler
 ├── tests/
 │   ├── test_switcher.py           # Adapters, formatters, list / preview / copy, bundle
-│   └── test_notifications.py      # Notification gateway & hook context
+│   ├── test_notifications.py      # Notification gateway & hook context
+│   └── test_web.py                # Phone view: who gets in, what typing may never do
 ├── pyproject.toml                 # Standard PEP 517/621 packaging metadata
 ├── LICENSE                        # MIT License
 └── README.md

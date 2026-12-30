@@ -9,12 +9,12 @@ import sqlite3
 import subprocess
 import sys
 import time
-from typing import Dict, List, Tuple, Any
+from typing import Dict, List, Optional, Any
 
 from .core.config import (
-    C_RESET, C_DIM, C_GREEN_BOLD, C_RED_BOLD, C_CYAN_BOLD, C_WHITE, pad_str
+    C_RESET, C_DIM, C_GREEN_BOLD, C_RED_BOLD, C_CYAN_BOLD, C_WHITE, TERMINAL_CONTROLS, age_text, pad_str
 )
-from .core.types import PreviewResult
+from .core.types import PaneContext, PreviewResult
 from .core.tmux import ProcessTree, list_all_panes, get_pane_context
 from .adapters.registry import ADAPTERS, resolve_adapter
 from .adapters.fallback import FallbackTuiAdapter
@@ -22,6 +22,7 @@ from .adapters.codex import codex_db, CODEX_ROOTS
 from .adapters.claude import CLAUDE_PROJECTS
 from .notifications.gateway import handle_notify, handle_clear
 from .notifications.context import resolve_notification_context
+from .web import serve_web
 
 
 def index_shared_state() -> Dict[str, Any]:
@@ -39,8 +40,9 @@ def index_shared_state() -> Dict[str, Any]:
     if os.path.exists(agy_db):
         try:
             with sqlite3.connect(f"file:{agy_db}?mode=ro", uri=True) as conn:
-                for cid, title, idle in conn.execute("SELECT conversation_id, title, not_fully_idle FROM conversation_summaries"):
-                    state["agy_titles"][cid] = (title, idle)
+                for cid, title, idle, asked in conn.execute("SELECT conversation_id, title, not_fully_idle, "
+                                                            "strftime('%s', last_user_input_time) FROM conversation_summaries"):
+                    state["agy_titles"][cid] = (title, idle, float(asked or 0))
         except Exception:
             pass
 
@@ -96,14 +98,15 @@ def index_shared_state() -> Dict[str, Any]:
     return state
 
 
-def cmd_list(args: argparse.Namespace) -> None:
-    """Generate ANSI-styled, priority-sorted pane list for fzf."""
-    panes = list_all_panes()
+def pane_rows(only: Optional[str] = None) -> List[Dict[str, Any]]:
+    """What the list shows of each pane, or of the one with this %id, most urgent first. It only reads: clearing a stale alert is up
+    to the caller."""
+    panes = [p for p in list_all_panes() if only in (None, p.tmux_id)]
     tree = ProcessTree(p.pid for p in panes)
     state = index_shared_state()
     state.update({"tree": tree.tree, "cmd_of": tree.cmd_of, "my_pid": tree.my_pid})
     now = state["now"]
-    out: List[Tuple[int, float, str]] = []
+    rows: List[Dict[str, Any]] = []
 
     for pane in panes:
         desc_cmd = tree.get_descendants(pane.pid)
@@ -119,7 +122,7 @@ def cmd_list(args: argparse.Namespace) -> None:
 
         is_current = (pane.window_active == "1" and pane.pane_active == "1" and pane.session_attached != "0")
         is_monitor = (adapter.name == "system-monitor")
-        status = "💤 idle"
+        status, stale_alert = "💤 idle", False
 
         if running == "🐚 shell":  # its CLI says so itself, however long that takes
             status, rank = running, 1
@@ -134,42 +137,57 @@ def cmd_list(args: argparse.Namespace) -> None:
             if running is not True and (rank == 0 or pane.pane_needs_input == "1" or (pane.bell_flag == "1" and pane.pane_active == "1")):
                 status, rank = "🔔 input", 0
 
-            if running is True and pane.pane_needs_input == "1":
-                handle_clear(pane.pane_id)
+            stale_alert = running is True and pane.pane_needs_input == "1"
 
-            if mtime:
-                diff = max(0, int(now - mtime))
-                if diff < 60:
-                    age_str = f"{diff}s"
-                elif diff < 3600:
-                    age_str = f"{diff // 60}m"
-                elif diff < 86400:
-                    age_str = f"{diff // 3600}h"
-                else:
-                    age_str = f"{diff // 86400}d"
-            else:
-                age_str = " - "
+            age_str = age_text(now - mtime) if mtime else " - "
 
+        rows.append({"pane": pane, "harness": harness, "color": h_col, "status": status, "age": age_str, "title": title,
+                     "current": is_current, "stale_alert": stale_alert, "order": (rank, -mtime), "since": pane.since or mtime, "agent": heads, "tree": tree})
+
+    return sorted(rows, key=lambda r: r["order"])
+
+
+def cmd_list(args: argparse.Namespace) -> None:
+    """Generate ANSI-styled, priority-sorted pane list for fzf."""
+    rows = pane_rows()
+    id_w = max([8] + [len(r["pane"].pane_id) for r in rows])
+    for r in rows:
+        pane_id = r["pane"].pane_id
+        if r["stale_alert"]:
+            handle_clear(pane_id)
         s_col = {
             "🔔 input": C_RED_BOLD, "⚡ run": C_GREEN_BOLD, "🐚 shell": C_CYAN_BOLD
-        }.get(status, C_DIM)
-
-        mark = f"{C_GREEN_BOLD}▶{C_RESET}" if is_current else " "
-        id_w = max((len(p.pane_id) for p in panes), default=8)
-        id_w = max(id_w, 8)
-        pad_id = f"{pane.pane_id:<{id_w}}"
-        pad_h = pad_str(harness, 13)
-        pad_s = pad_str(status, 10)
-        formatted = (  # a hidden first field is the exact target fzf hands to every action: session names can hold spaces
-            f"{pane.pane_id}\t{pad_id} {mark} {h_col}{pad_h}{C_RESET} "
-            f"{s_col}{pad_s}{C_RESET} {C_DIM}{age_str:>4}{C_RESET}  "
-            f"{C_WHITE}{title[:60]}{C_RESET}"
+        }.get(r["status"], C_DIM)
+        mark = f"{C_GREEN_BOLD}▶{C_RESET}" if r["current"] else " "
+        print(  # a hidden first field is the exact target fzf hands to every action: session names can hold spaces
+            f"{pane_id}\t{pane_id:<{id_w}} {mark} {r['color']}{pad_str(r['harness'], 13)}{C_RESET} "
+            f"{s_col}{pad_str(r['status'], 10)}{C_RESET} {C_DIM}{r['age']:>4}{C_RESET}  "
+            f"{C_WHITE}{r['title'][:60]}{C_RESET}"
         )
-        out.append((rank, mtime, formatted))
 
-    out.sort(key=lambda x: (x[0], -x[1]))
-    for _, _, line in out:
-        print(line)
+
+def find_preview(pane: PaneContext, tree: ProcessTree, full: bool, width: int = 0) -> PreviewResult:
+    """The dialogue in a pane, or its screen if no agent in it has one."""
+    desc_cmd = tree.get_descendants(pane.pid)
+    desc_pids = [pane.pid] + tree.get_descendant_pids(pane.pid)  # as in list: the agent can be the pane's own process
+    heads = tree.get_agent_heads(pane.pid)
+
+    for adapter in ADAPTERS:  # the first to claim a pane may have found no session
+        try:
+            result = adapter.get_preview(pane, desc_cmd, desc_pids, full, width) if adapter.detect(pane, desc_cmd, heads) else None
+        except Exception:
+            continue
+        if result and adapter.name != "fallback":
+            disp_t = re.sub(r"^[✳*★☆✦✧⠀-⣿\s]+", "", pane.title).strip()
+            clean_t = re.sub(
+                r"\s*-\s*(?:[⏳🧭⌨️📝🔄📋❓🔐✅📤📂]\s*)?(?:Working.*|Planning|Running shell.*|Reviewing.*|Reconnecting|Queued|Waiting for.*|Ready|Moving to cloud|Loading conversation)\s*$",
+                "",
+                disp_t
+            ).strip()
+            result.source_label = f"{adapter.display_name} · {clean_t or disp_t or pane.pane_id}"
+        if result:
+            return result
+    return FallbackTuiAdapter().get_preview(pane, desc_cmd, desc_pids, full, width)
 
 
 def cmd_preview(args: argparse.Namespace) -> None:
@@ -181,48 +199,9 @@ def cmd_preview(args: argparse.Namespace) -> None:
         print(f"{args.pane_id}: no such pane (closed since the list was drawn?)", file=sys.stderr)
         return
 
-    tree = ProcessTree([pane.pid])
-    desc_cmd = tree.get_descendants(pane.pid)
-    desc_pids = [pane.pid] + tree.get_descendant_pids(pane.pid)  # as in list: the agent can be the pane's own process
-    heads = tree.get_agent_heads(pane.pid)
-
     full = "full history" in os.environ.get("FZF_PREVIEW_LABEL", "")
-    w = int(os.environ.get("FZF_PREVIEW_COLUMNS") or 0)
-
-    result: Optional[PreviewResult] = None
-    matched_adapter = None  # the adapter whose preview is shown: the first to claim a pane may have found no session
-    for adapter in ADAPTERS:
-        try:
-            if adapter.detect(pane, desc_cmd, heads):
-                result = adapter.get_preview(pane, desc_cmd, desc_pids, full, w)
-                if result:
-                    matched_adapter = adapter
-                    break
-        except Exception:
-            continue
-
-    if not result:
-        result = FallbackTuiAdapter().get_preview(pane, desc_cmd, desc_pids, full, w)
-
-    if result and matched_adapter and matched_adapter.name != "fallback":
-        disp_t = re.sub(r"^[✳*★☆✦✧⠀-⣿\s]+", "", pane.title).strip()
-        clean_t = re.sub(
-            r"\s*-\s*(?:[⏳🧭⌨️📝🔄📋❓🔐✅📤📂]\s*)?(?:Working.*|Planning|Running shell.*|Reviewing.*|Reconnecting|Queued|Waiting for.*|Ready|Moving to cloud|Loading conversation)\s*$",
-            "",
-            disp_t
-        ).strip()
-        disp_t = clean_t if clean_t else disp_t
-        result.source_label = f"{matched_adapter.display_name} · {disp_t or pane.pane_id}"
-
-    if result:
-        print(f"\033[1;36m━━━ {args.pane_id} · {result.source_label} ━━━\033[0m\n\n{result.content}")
-
-
-# All a terminal acts on when it is pasted: CSI (\e[201~ ends a bracketed paste, so the rest runs as typed keys), OSC
-# (title, OSC 52, hyperlink), DCS/SOS/PM/APC strings, any other ESC sequence, and every C0/C1 control but \t and \n
-TERMINAL_CONTROLS = re.compile(
-    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
-)
+    result = find_preview(pane, ProcessTree([pane.pid]), full, int(os.environ.get("FZF_PREVIEW_COLUMNS") or 0))
+    print(f"\033[1;36m━━━ {args.pane_id} · {result.source_label} ━━━\033[0m\n\n{result.content}")
 
 
 def cmd_copy(args: argparse.Namespace) -> None:
@@ -375,6 +354,15 @@ def cmd_context(args: argparse.Namespace) -> None:
     print(json.dumps(ctx))
 
 
+def cmd_serve(args: argparse.Namespace) -> None:
+    os.environ["AGENT_SWITCHER_COPY"] = "1"  # dialogue as its source text, not the rendered bubbles
+
+    def dialogue(row: Dict[str, Any]) -> str:
+        text = find_preview(row["pane"], row["tree"], full=bool(row["agent"])).content
+        return TERMINAL_CONTROLS.sub("", text) if row["agent"] else text  # a screen keeps its colours: the page draws them
+    serve_web(args.port, pane_rows, dialogue)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="tmux-agent-switcher",
@@ -409,11 +397,14 @@ def main() -> None:
     p_ctx.add_argument("pane_id", nargs="?", default="", help="Target tmux pane identifier")
     p_ctx.add_argument("--tag-session", action="store_true", help="Tag tmux pane with session metadata")
 
+    p_srv = sub.add_parser("serve", help="Serve the phone view on 127.0.0.1: read every agent, answer it")
+    p_srv.add_argument("--port", type=int, default=8732, help="Port on 127.0.0.1 (default: 8732)")
+
     args = parser.parse_args()
     dispatch = {
         "list": cmd_list, "preview": cmd_preview, "copy": cmd_copy, "kill": cmd_kill,
         "run": cmd_run, "notify": cmd_notify,
-        "clear": cmd_clear, "context": cmd_context
+        "clear": cmd_clear, "context": cmd_context, "serve": cmd_serve
     }
     if args.command in dispatch:
         dispatch[args.command](args)

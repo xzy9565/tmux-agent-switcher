@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Tuple, Any
 from ..core.types import PaneContext, PreviewResult
 from ..core.config import C_CLAUDE
 from ..formatters.bubbles import format_turns
-from .base import BaseAgentAdapter, read_tail_lines, read_turns, extract_duck_turns, live_tag, pane_pids
+from .base import BaseAgentAdapter, read_tail_lines, read_turns, extract_duck_turns, live_tag, pane_pids, until_changed
 
 # Every Claude config dir keeps its own projects/: ~/.claude and profiles run via CLAUDE_CONFIG_DIR=~/.claude-<name>
 CLAUDE_PROJECTS = "~/.claude*/projects/*"
@@ -27,17 +27,32 @@ def claude_says(line: bytes) -> bool:
     return bool(CLAUDE_SPEAKER.search(line, 0, 1000) and not CLAUDE_TOOL_RESULT.search(line, 0, 1000) and CLAUDE_WORDS.search(line))
 
 
-def claude_state(fpath: str, max_bytes: int = 1000000) -> Tuple[float, bool]:
+@until_changed
+def claude_state(fpath: str, max_bytes: int = 1000000) -> Tuple[float, bool, bool]:
     """
-    Determine last dialogue timestamp and whether the turn is still open.
+    Determine last dialogue timestamp, whether the turn is still open, and whether you began it: a timer or another agent can, too.
     A finished turn ends in stop_hook_summary or turn_duration.
     """
     try:
         with open(fpath, "rb") as f:
             f.seek(max(0, os.path.getsize(fpath) - max_bytes))
-            lines = f.read().decode("utf-8", errors="ignore").splitlines()
+            lines = f.read().split(b"\n")
     except Exception:
-        return 0.0, False
+        return 0.0, False, True
+
+    yours = True
+    for l in reversed(lines):
+        if b'"promptSource":"' in l or b'"kind":"human"' in l:
+            try:
+                d = json.loads(l)
+                sender = (d.get("attachment") or d).get("origin") or {}
+                kind = sender.get("kind")
+            except Exception:
+                continue
+            # The news of its own background task or subagent (a "peer" with a task id) belongs to the turn before
+            if kind in ("human", "peer", None) and not sender.get("senderTaskId"):
+                yours = kind == "human" or not kind and not d.get("isMeta")
+                break
 
     ended = False
     for l in reversed(lines):
@@ -58,13 +73,13 @@ def claude_state(fpath: str, max_bytes: int = 1000000) -> Tuple[float, bool]:
         m = d.get("message") or {}
         c = json.dumps(m.get("content"))
         if ended or d.get("isMeta") or "[Request interrupted" in c or c.startswith(("\"<command-", "\"<local-command-")):
-            return ts, False
-        return ts, t == "user" or m.get("stop_reason") in (None, "tool_use")
+            return ts, False, yours
+        return ts, t == "user" or m.get("stop_reason") in (None, "tool_use"), yours
 
     try:
-        return os.path.getmtime(fpath), False
+        return os.path.getmtime(fpath), False, yours
     except Exception:
-        return 0.0, False
+        return 0.0, False, yours
 
 
 def resolve_session_chain(sid: str, claude_idx: Dict[str, str]) -> str:
@@ -203,10 +218,11 @@ class ClaudeAdapter(BaseAgentAdapter):
 
         mtime = 0.0
         running = False
+        yours = True
         rank = 2
 
         if active_sid and active_sid in claude_idx:
-            mtime, running = claude_state(claude_idx[active_sid])
+            mtime, running, yours = claude_state(claude_idx[active_sid])
             if running:
                 rank = 1
 
@@ -215,6 +231,14 @@ class ClaudeAdapter(BaseAgentAdapter):
                 if p in cc_status:
                     st = cc_status[p]
                     break
+
+        # When you two last talked: what a timer or another agent had it do is no part of that, and while it works its records never stop
+        live = max((s for s in cc_sessions.values() if active_sid and s.get("sessionId") == active_sid), key=lambda s: s.get("promptedAt") or 0, default={})
+        asked, started = (live.get("promptedAt") or 0) / 1000, (live.get("startedAt") or 0) / 1000  # not asked: not since it started
+        if not yours or not mtime:
+            pane.since = asked or min(mtime or started, started or mtime)
+        elif st == "busy":
+            pane.since = max(asked, (live.get("statusUpdatedAt") or 0) / 1000)
 
         if st:
             if st in ("busy", "shell"):  # the CLI only ever writes busy, shell, idle or waiting
