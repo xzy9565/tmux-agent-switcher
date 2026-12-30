@@ -1,6 +1,5 @@
 """Google Antigravity (AGY) / Gemini adapter."""
 
-import collections
 import ctypes
 import functools
 import os
@@ -10,7 +9,7 @@ from typing import Dict, List, Optional, Tuple, Any
 from ..core.types import PaneContext, PreviewResult
 from ..core.config import C_AGY
 from ..formatters.bubbles import format_turns
-from .base import BaseAgentAdapter, pane_pids, read_tail_lines, extract_duck_turns, get_real_dialogue_time, live_tag, FULL_HISTORY_MAX_BYTES
+from .base import BaseAgentAdapter, pane_pids, read_tail_lines, read_turns, extract_duck_turns, get_real_dialogue_time, live_tag
 
 # While a conversation is open, agy holds presence/<id>.lock: it is how agy warns "Conversation already open"
 PRESENCE_LOCK = re.compile(r"/antigravity-cli/presence/([0-9a-fA-F-]{36})\.lock$")
@@ -50,23 +49,6 @@ def open_conversation(pids: List[str], known: str) -> str:
 # which broke bold and links in previews), transcript_full.jsonl keeps them. Its uncut tool output outweighs the turns many
 # times over, so a byte window of it holds few turns: stream it and keep only the turn records. Some lines space the colon.
 TURN_RECORD = re.compile(rb'"type": ?"(?:USER_INPUT|PLANNER_RESPONSE)"')
-
-
-def read_turn_lines(path: str) -> List[str]:
-    """The turn records of agy's uncut log, at most the last FULL_HISTORY_MAX_BYTES of them."""
-    kept: collections.deque = collections.deque()
-    size = 0
-    try:
-        with open(path, "rb") as f:
-            for line in f:
-                if TURN_RECORD.search(line, 0, 200):  # type is the third key, after step_index and source
-                    kept.append(line)
-                    size += len(line)
-                    while size > FULL_HISTORY_MAX_BYTES:
-                        size -= len(kept.popleft())
-    except OSError:
-        return []
-    return [l.decode("utf-8", errors="ignore") for l in kept]
 
 
 class AntigravityAdapter(BaseAgentAdapter):
@@ -141,11 +123,12 @@ class AntigravityAdapter(BaseAgentAdapter):
         if cid:
             logs = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs")
             tpath = f"{logs}/transcript_full.jsonl"
-            lines = read_turn_lines(tpath)
-            if not lines:  # no uncut log: the cut one still holds every turn
+            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200))  # type is the third key, after step_index and source
+            if not turns:  # no uncut log: the cut one still holds every turn
                 tpath = f"{logs}/transcript.jsonl"
-                lines = read_tail_lines(tpath, full=full_history)
-            turns = extract_duck_turns(lines, full=full_history)
+                turns = extract_duck_turns(read_tail_lines(tpath, full=full_history), full=full_history)
+            if not full_history:
+                turns = turns[-4:]
             if turns:
                 is_live = False
                 try:

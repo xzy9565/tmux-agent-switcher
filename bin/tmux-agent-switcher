@@ -29,7 +29,7 @@ import time
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 
 
@@ -727,8 +727,8 @@ def live_tag(pane: PaneContext, tag: str) -> bool:
     """Session tags are never cleared, so one only counts while something other than a shell runs in the pane."""
     return bool(tag) and pane.current_command not in SHELLS
 
-# ponytail: "full" history reads at most the last 32 MB: whole-file reads of 300 MB transcripts took ~2 GB of RAM.
-# Only the very largest sessions lose their oldest turns; stream turns forward if that history is ever needed.
+# "Full" history reads at most the last 32 MB of a file: whole-file reads of 300 MB transcripts took ~2 GB of RAM.
+# shortcut: that window holds tool output, too; move an adapter to read_turns once its logs outgrow it.
 FULL_HISTORY_MAX_BYTES = 32 << 20
 
 def read_tail_lines(filepath: str, max_bytes: int = 800000, full: bool = False) -> List[str]:
@@ -792,87 +792,100 @@ def drop_tag_lines(text: str) -> str:
         out.append(line)
     return "\n".join(out)
 
-def extract_duck_turns(lines: List[str], full: bool = False) -> List[Dict[str, str]]:
-    """
-    Duck-typing turn extractor supporting multiple schemas across Claude, AGY,
-    Codex, Cursor, Grok, Command Code, and OMP.
-    """
+USER_TAGS = {"user", "human", "usermessage", "user_input", "user_prompt"}
+AGENT_TAGS = {"assistant", "agent", "model", "agentmessage", "planner_response"}
+
+def record_text(val: Any) -> str:
+    """The text in a message's content, however the agent nests it."""
+    if not val:
+        return ""
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        res = []
+        for item in val:
+            if isinstance(item, str):
+                res.append(item)
+            elif isinstance(item, dict):
+                if item.get("type") == "text" and item.get("text"):
+                    res.append(item["text"])
+                elif "text" in item and isinstance(item["text"], str):
+                    res.append(item["text"])
+                elif "content" in item:
+                    res.append(record_text(item["content"]))
+        return "\n".join(res)
+    if isinstance(val, dict):
+        return val.get("text") or record_text(val.get("content")) or ""
+    return str(val)
+
+def said_in(line: str) -> Optional[Tuple[str, str]]:
+    """("user" or "assistant", the words) of a log record, None if nobody speaks in it. One reader for the schemas of
+    Claude, AGY, Codex, Cursor, Grok, Command Code, and OMP."""
+    if not line.strip():
+        return None
+    try:
+        d = json.loads(line)
+    except Exception:
+        return None
+    # api-request-blob: Claude's copies of past API requests; task-notification: system-generated user turns
+    if (not isinstance(d, dict) or d.get("isMeta") or d.get("isCompactSummary")
+            or d.get("type") == "api-request-blob"
+            or (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "task-notification")):
+        return None
+
+    msg = d.get("message") if isinstance(d.get("message"), dict) else d
+    role = (msg.get("role") or d.get("type") or msg.get("type") or "").lower()
+    raw_c = msg.get("content") or d.get("content") or msg.get("text") or d.get("text")
+
+    # Claude tool results are stored with role="user" but contain tool_result items
+    if isinstance(raw_c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in raw_c):
+        return None
+
+    text = record_text(raw_c)
+    if role not in USER_TAGS | AGENT_TAGS or text.lstrip().startswith(("<command-", "<local-command-")):
+        return None
+
+    text = re.sub(r"<(ADDITIONAL_METADATA|system-reminder)>.*?</\1>", "", text, flags=re.DOTALL)
+    # Claude's ! shell mode: a turn of its own (the agent replies to the output), its tags wrapping text inline
+    text = re.sub(r"</?bash-(?:input|stdout|stderr)>", "", text)
+    if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
+        text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
+    text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
+    return ("user" if role in USER_TAGS else "assistant", text) if text else None
+
+def pair_turns(said: Iterable[Optional[Tuple[str, str]]], full: bool = False) -> List[Dict[str, str]]:
+    """Turns, oldest first, from what was said, newest first: each prompt with the last words said before the next one."""
     turns: List[Dict[str, str]] = []
     curr = {"user": "", "assistant": ""}
-    user_tags = {"user", "human", "usermessage", "user_input", "user_prompt"}
-    asst_tags = {"assistant", "agent", "model", "agentmessage", "planner_response"}
-
-    def extract_text(val: Any) -> str:
-        if not val:
-            return ""
-        if isinstance(val, str):
-            return val
-        if isinstance(val, list):
-            res = []
-            for item in val:
-                if isinstance(item, str):
-                    res.append(item)
-                elif isinstance(item, dict):
-                    if item.get("type") == "text" and item.get("text"):
-                        res.append(item["text"])
-                    elif "text" in item and isinstance(item["text"], str):
-                        res.append(item["text"])
-                    elif "content" in item:
-                        res.append(extract_text(item["content"]))
-            return "\n".join(res)
-        if isinstance(val, dict):
-            return val.get("text") or extract_text(val.get("content")) or ""
-        return str(val)
-
-    for l in reversed(lines):
-        if not l.strip():
+    for role, text in filter(None, said):
+        if role == "assistant":
+            curr["assistant"] = curr["assistant"] or text
             continue
-        try:
-            d = json.loads(l)
-        except Exception:
-            continue
-        # api-request-blob: Claude's copies of past API requests; task-notification: system-generated user turns
-        if (not isinstance(d, dict) or d.get("isMeta") or d.get("isCompactSummary")
-                or d.get("type") == "api-request-blob"
-                or (isinstance(d.get("origin"), dict) and d["origin"].get("kind") == "task-notification")):
-            continue
-
-        msg = d.get("message") if isinstance(d.get("message"), dict) else d
-        role = (msg.get("role") or d.get("type") or msg.get("type") or "").lower()
-        raw_c = msg.get("content") or d.get("content") or msg.get("text") or d.get("text")
-
-        # Claude tool results are stored with role="user" but contain tool_result items
-        if isinstance(raw_c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in raw_c):
-            continue
-
-        text = extract_text(raw_c)
-        if text.lstrip().startswith(("<command-", "<local-command-")):
-            continue
-
-        text = re.sub(r"<(ADDITIONAL_METADATA|system-reminder)>.*?</\1>", "", text, flags=re.DOTALL)
-        # Claude's ! shell mode: a turn of its own (the agent replies to the output), its tags wrapping text inline
-        text = re.sub(r"</?bash-(?:input|stdout|stderr)>", "", text)
-        if role in user_tags:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
-            text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
-        text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
-
-        if role in asst_tags and not curr["assistant"]:
-            if text:
-                curr["assistant"] = text
-        elif role in user_tags:
-            if text:
-                curr["user"] = text
-                if curr["assistant"] or curr["user"]:
-                    turns.append(curr)
-                    curr = {"user": "", "assistant": ""}
-                    if len(turns) >= 4 and not full:
-                        break
-
+        curr["user"] = text
+        turns.append(curr)
+        curr = {"user": "", "assistant": ""}
+        if len(turns) >= 4 and not full:
+            break
     if curr["assistant"]:
         turns.append(curr)
-
     turns.reverse()
     return turns
+
+def extract_duck_turns(lines: List[str], full: bool = False) -> List[Dict[str, str]]:
+    """The turns in a log's lines, only the last four without full."""
+    return pair_turns(map(said_in, reversed(lines)), full)
+
+def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str]]:
+    """Every turn of a log, whatever its size: just the words are kept, never its tool output."""
+    said = []
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if is_turn(line):
+                    said.append(said_in(line.decode("utf-8", errors="ignore")))
+    except OSError:
+        return []
+    return pair_turns(reversed(said), full=True)
 
 class BaseAgentAdapter:
     """Base class for agent detection, status tracking, and preview rendering."""
@@ -1335,6 +1348,15 @@ class CommandCodeAdapter(BaseAgentAdapter):
 # Every Claude config dir keeps its own projects/: ~/.claude and profiles run via CLAUDE_CONFIG_DIR=~/.claude-<name>
 CLAUDE_PROJECTS = "~/.claude*/projects/*"
 
+# A record names its speaker near its start. Tool results are records of the user, too, and most of Claude's only call a tool
+CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant)"')
+CLAUDE_TOOL_RESULT = re.compile(rb'"type": ?"tool_result"')
+CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"content": ?"')
+
+def claude_says(line: bytes) -> bool:
+    """Whether a transcript line may hold words of the user or of Claude."""
+    return bool(CLAUDE_SPEAKER.search(line, 0, 1000) and not CLAUDE_TOOL_RESULT.search(line, 0, 1000) and CLAUDE_WORDS.search(line))
+
 def claude_state(fpath: str, max_bytes: int = 250000) -> Tuple[float, bool]:
     """
     Determine last dialogue timestamp and whether the turn is still open.
@@ -1568,8 +1590,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 filepath = matches[0]
 
         if filepath and os.path.exists(filepath):
-            lines = read_tail_lines(filepath, max_bytes=300000, full=full_history)
-            turns = extract_duck_turns(lines, full=full_history)
+            turns = read_turns(filepath, claude_says) if full_history else extract_duck_turns(read_tail_lines(filepath, max_bytes=300000))
             if len(turns) < 4 and not full_history and os.path.exists(filepath) and os.path.getsize(filepath) > 300000:
                 turns = extract_duck_turns(read_tail_lines(filepath, max_bytes=3000000), full=False)
 
@@ -1690,22 +1711,6 @@ def open_conversation(pids: List[str], known: str) -> str:
 # times over, so a byte window of it holds few turns: stream it and keep only the turn records. Some lines space the colon.
 TURN_RECORD = re.compile(rb'"type": ?"(?:USER_INPUT|PLANNER_RESPONSE)"')
 
-def read_turn_lines(path: str) -> List[str]:
-    """The turn records of agy's uncut log, at most the last FULL_HISTORY_MAX_BYTES of them."""
-    kept: collections.deque = collections.deque()
-    size = 0
-    try:
-        with open(path, "rb") as f:
-            for line in f:
-                if TURN_RECORD.search(line, 0, 200):  # type is the third key, after step_index and source
-                    kept.append(line)
-                    size += len(line)
-                    while size > FULL_HISTORY_MAX_BYTES:
-                        size -= len(kept.popleft())
-    except OSError:
-        return []
-    return [l.decode("utf-8", errors="ignore") for l in kept]
-
 class AntigravityAdapter(BaseAgentAdapter):
     name = "antigravity"
     display_name = "🤖 AGY"
@@ -1778,11 +1783,12 @@ class AntigravityAdapter(BaseAgentAdapter):
         if cid:
             logs = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs")
             tpath = f"{logs}/transcript_full.jsonl"
-            lines = read_turn_lines(tpath)
-            if not lines:  # no uncut log: the cut one still holds every turn
+            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200))  # type is the third key, after step_index and source
+            if not turns:  # no uncut log: the cut one still holds every turn
                 tpath = f"{logs}/transcript.jsonl"
-                lines = read_tail_lines(tpath, full=full_history)
-            turns = extract_duck_turns(lines, full=full_history)
+                turns = extract_duck_turns(read_tail_lines(tpath, full=full_history), full=full_history)
+            if not full_history:
+                turns = turns[-4:]
             if turns:
                 is_live = False
                 try:

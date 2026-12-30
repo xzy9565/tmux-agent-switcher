@@ -11,10 +11,20 @@ from typing import Dict, List, Optional, Tuple, Any
 from ..core.types import PaneContext, PreviewResult
 from ..core.config import C_CLAUDE
 from ..formatters.bubbles import format_turns
-from .base import BaseAgentAdapter, read_tail_lines, extract_duck_turns, live_tag, pane_pids
+from .base import BaseAgentAdapter, read_tail_lines, read_turns, extract_duck_turns, live_tag, pane_pids
 
 # Every Claude config dir keeps its own projects/: ~/.claude and profiles run via CLAUDE_CONFIG_DIR=~/.claude-<name>
 CLAUDE_PROJECTS = "~/.claude*/projects/*"
+
+# A record names its speaker near its start. Tool results are records of the user, too, and most of Claude's only call a tool
+CLAUDE_SPEAKER = re.compile(rb'"(?:role|type)": ?"(?:user|assistant)"')
+CLAUDE_TOOL_RESULT = re.compile(rb'"type": ?"tool_result"')
+CLAUDE_WORDS = re.compile(rb'"type": ?"text"|"content": ?"')
+
+
+def claude_says(line: bytes) -> bool:
+    """Whether a transcript line may hold words of the user or of Claude."""
+    return bool(CLAUDE_SPEAKER.search(line, 0, 1000) and not CLAUDE_TOOL_RESULT.search(line, 0, 1000) and CLAUDE_WORDS.search(line))
 
 
 def claude_state(fpath: str, max_bytes: int = 250000) -> Tuple[float, bool]:
@@ -253,8 +263,7 @@ class ClaudeAdapter(BaseAgentAdapter):
                 filepath = matches[0]
 
         if filepath and os.path.exists(filepath):
-            lines = read_tail_lines(filepath, max_bytes=300000, full=full_history)
-            turns = extract_duck_turns(lines, full=full_history)
+            turns = read_turns(filepath, claude_says) if full_history else extract_duck_turns(read_tail_lines(filepath, max_bytes=300000))
             if len(turns) < 4 and not full_history and os.path.exists(filepath) and os.path.getsize(filepath) > 300000:
                 turns = extract_duck_turns(read_tail_lines(filepath, max_bytes=3000000), full=False)
 

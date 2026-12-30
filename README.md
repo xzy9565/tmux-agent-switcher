@@ -49,7 +49,7 @@ Instead of arbitrary window numbers, panes are dynamically ranked by urgency:
 Dialogue comes from each agent's own session store, not from the screen:
 - **Native Store Introspection**: Reads dialogue history directly from local session stores: SQLite databases (`~/.codex/state_N.sqlite`, newest version, honouring `$CODEX_HOME`; `~/.local/share/opencode/opencode.db`) and JSONL logs (`~/.claude*/projects/` for every Claude profile, `~/.gemini/antigravity-cli/brain/`, `~/.omp/agent/sessions/`).
 - **Conversational Bubbles**: Renders turns as structured UI bubbles: purple/amber left-rail pills for human prompts (`👤 YOU` / `⚡ YOU (Active)`) and formatted Markdown for assistant responses.
-- **Tail-Only Reads**: Logs are read from the end, never whole: the last 300–800 KB for recent turns, at most the last 32 MB for full history. A 300 MB session previews in about 0.2 s, and its full history in about 0.4 s (~200 MB peak memory), starting at the oldest turn inside those 32 MB.
+- **Logs of Any Size**: Recent turns come from the last 300–800 KB of a log, never the whole file: a 300 MB session previews in about 0.2 s. Full history streams Claude's and AGY's logs from the start and keeps only what was said, not the tool output that fills them, so it reaches back to your first prompt (all 432 turns of a 580 MB session in 0.7 s, in 30 MB of memory). Of the other agents' logs it reads the last 32 MB.
 - **Dynamic History Slicing**: Defaults to the last 4 conversational turns. Tap `Ctrl-O` in the preview to toggle **Full History** on the fly.
 
 ### 🎨 3. Terminal Markdown Engine & Unicode Tables
@@ -65,7 +65,7 @@ Dialogue comes from each agent's own session store, not from the screen:
 ### 🚀 5. Zero External Dependencies
 - Built entirely on the **Python 3.9+ standard library** (`sys`, `os`, `subprocess`, `re`, `json`, `sqlite3`, `glob`).
 - No virtual environments, no `pip install`, no compilation toolchains. Runs out-of-the-box on macOS system Python (`/usr/bin/python3`) and standard Linux distros.
-- Measured on a busy macOS laptop with ~50 panes: `list` about 0.2 s, a preview about 0.2 s (full history up to ~0.5 s). Roughly 0.1 s of each call is Python interpreter startup.
+- Measured on a busy macOS laptop with ~50 panes: `list` about 0.2 s, a preview about 0.2 s (full history about 0.5 s, some seconds beyond 1,000 turns). Roughly 0.1 s of each call is Python interpreter startup.
 
 ---
 
@@ -216,7 +216,7 @@ bind Space display-popup -w 88% -h 82% -E "tmux-agent-switcher run"
 |:---:|:---:|:---|
 | `Enter` | Selection | Jump directly to selected target pane and session |
 | `Tab` | Popup | Toggle preview panel (collapses preview to expand pane titles to 100% full width) |
-| `Ctrl-O` | Preview | Toggle between **Recent 4 Turns** and **Full Session History** (up to the last 32 MB of a log) |
+| `Ctrl-O` | Preview | Toggle between **Recent 4 Turns** and **Full Session History** |
 | `Shift-↑` / `Shift-↓` | Preview | Scroll preview smoothly line-by-line |
 | `Ctrl-U` / `Ctrl-D` | Preview | Half-page preview scroll up / down |
 | `Ctrl-B` / `Ctrl-F` | Preview | Full-page preview scroll up / down |

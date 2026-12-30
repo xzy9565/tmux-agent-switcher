@@ -521,6 +521,26 @@ class TestDuckTurnsExtraction(unittest.TestCase):
         self.assertLess(len(lines), 50)
         self.assertTrue(all(json.loads(l) for l in lines))  # the partial first line is dropped
 
+    def test_full_history_of_a_claude_transcript_is_not_cut_by_its_tool_output(self):
+        # Real transcripts are 97% tool output: the last 32 MB of a 408 MB one held 3 of its 490 turns
+        import tempfile
+        from unittest.mock import patch
+        from tmux_agent_switcher.adapters import base, claude
+        say = lambda role, content: {"parentUuid": "p" * 36, "isSidechain": False, "type": role, "message": {"role": role, "content": content}}
+        records = [r for i in range(9) for r in (
+            say("user", f"ask {i}"), say("assistant", [{"type": "thinking", "thinking": "x" * 500}]),
+            say("assistant", [{"type": "tool_use", "name": "Bash", "input": {"command": "x" * 500}}]),
+            say("user", [{"tool_use_id": "t", "type": "tool_result", "content": "x" * 5000}]),
+            {"type": "assistant", "message": {"model": "m", "role": "assistant", "content": [{"type": "text", "text": f"reply {i}"}]}})]
+        log = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records).encode()
+        turns = [{"user": f"ask {i}", "assistant": f"reply {i}"} for i in range(9)]
+        with tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False) as f:
+            f.write(log)
+        self.addCleanup(os.unlink, f.name)
+        with patch.object(base, "FULL_HISTORY_MAX_BYTES", 5000):
+            self.assertLess(len(extract_duck_turns(base.read_tail_lines(f.name, full=True), full=True)), 2)
+            self.assertEqual(base.read_turns(f.name, claude.claude_says), turns)
+
     def test_claude_request_copies_and_task_notifications_are_not_dialogue(self):
         # Shapes taken from real Claude transcripts: request copies duplicate turns, notifications pose as YOU
         lines = [json.dumps(r) for r in (
