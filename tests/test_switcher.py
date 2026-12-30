@@ -1162,19 +1162,20 @@ class TestNotificationSubsystem(unittest.TestCase):
             f.write(json.dumps({"type": "assistant", "uuid": "a-2"}) + "\n")
             f_path = f.name
         try:
-            payload = {
-                "hook_event_name": "Stop",
-                "background_tasks": ["shell_task_1"],
-                "last_assistant_message": "Build started in background.\n\nWould you like me to run tests as well?",
-                "transcript_path": f_path,
-            }
-            with patch("tmux_agent_switcher.notifications.gateway._dispatch_claude_settle_daemon") as mock_dispatch:
-                handle_notify("Claude", "Done", target_pane="%1", stdin_data=json.dumps(payload))
-                mock_dispatch.assert_called_once()
-                args, _ = mock_dispatch.call_args
-                self.assertEqual(args[0], "u-1") # mark
-                self.assertEqual(args[1], 3.0)   # wait_s (settle 3s only, not held for 30m!)
-                self.assertEqual(args[2]["hold_s"], 0.0)
+            for asks, hold_s in (("Would you like me to run tests as well?", 0.0), ("要不要顺便跑一下测试？不急。", 0.0), ("Its log is at http://localhost/?run=1", 1800.0)):
+                payload = {
+                    "hook_event_name": "Stop",
+                    "background_tasks": ["shell_task_1"],
+                    "last_assistant_message": "Build started in background.\n\n" + asks,
+                    "transcript_path": f_path,
+                }
+                with patch("tmux_agent_switcher.notifications.gateway._dispatch_claude_settle_daemon") as mock_dispatch:
+                    handle_notify("Claude", "Done", target_pane="%1", stdin_data=json.dumps(payload))
+                    mock_dispatch.assert_called_once()
+                    args, _ = mock_dispatch.call_args
+                    self.assertEqual(args[0], "u-1") # mark
+                    self.assertEqual(args[1], 3.0)   # wait_s (settle 3s only, not held for 30m!)
+                    self.assertEqual(args[2]["hold_s"], hold_s, asks)
         finally:
             os.unlink(f_path)
 

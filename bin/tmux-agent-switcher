@@ -2536,7 +2536,7 @@ def handle_notify(
             bg_tasks = [t for t in bg_tasks if not is_mate(t) or t.get("description") not in idle]
         last_msg = payload.get("last_assistant_message") or ""
         last_para = re.split(r'\n\s*\n', last_msg.rstrip())[-1] if last_msg else ""
-        asks_question = bool(re.search(r'\?(\s|$|[*_`)"”’\'])', last_para))
+        asks_question = bool(re.search(r'？|\?(\s|$|[*_`)"”’\'])', last_para))
 
         wait_s = float(os.environ.get("AGENT_NOTIFY_SETTLE_S", 3.0))
         hold_s = float(os.environ.get("AGENT_NOTIFY_HOLD_S", 1800.0)) if bg_tasks and not asks_question else 0.0
