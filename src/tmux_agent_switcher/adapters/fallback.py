@@ -5,7 +5,7 @@ import re
 import subprocess
 from typing import Dict, List, Optional, Tuple, Any
 from ..core.types import PaneContext, PreviewResult
-from ..core.config import C_DIM, SHELLS
+from ..core.config import C_DIM, SHELLS, crop_ansi
 from ..formatters.denoiser import denoise_terminal_text
 from .base import BaseAgentAdapter
 
@@ -48,14 +48,18 @@ class FallbackTuiAdapter(BaseAgentAdapter):
         clean_t = disp_t.split("|")[0].strip("[]* ")
         geom = f"{pane.width}x{pane.height}" if pane.width and pane.height else ""
 
+        # What fills the screen shows as it is: above it stands only what the shell said before, and its borders are no noise
+        picture = pane.alternate_on == "1"
         try:
-            scrollback = "-" if full_history else "-200"
+            span = [] if picture else ["-J", "-S", "-" if full_history else "-200"]
             raw = subprocess.check_output([
-                "tmux", "capture-pane", "-epJ", "-S", scrollback, "-t", pane.pane_id
+                "tmux", "capture-pane", "-ep", *span, "-t", pane.pane_id
             ]).decode("utf-8", errors="ignore")
 
             # the pane's own text and colours: rendering it as markdown made diff lines bullets, # comments headings, and ate ` and **
-            content = denoise_terminal_text(raw)
+            content = raw.rstrip("\n") if picture else denoise_terminal_text(raw)
+            if picture and preview_width:  # rows that wrap tear the picture apart
+                content = "\n".join(crop_ansi(line, preview_width) for line in content.split("\n"))
 
             source_label = f"{pane.current_command} · {clean_t[:35]}"
             if geom:

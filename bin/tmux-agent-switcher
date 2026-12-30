@@ -163,6 +163,15 @@ def _cut(run: str, n: int):
             return "".join(toks[:i]), "".join(toks[i:])
     return run, ""
 
+def crop_ansi(line: str, limit: int) -> str:
+    """Styled text up to limit cells. Its later codes stay: a captured screen carries its style on into the next line."""
+    kept, width = "", 0
+    for tok in re.findall(r"\033\]8;;[^\033]*\033\\|\033\[[0-9;]*m|.", line):
+        width += 0 if tok[0] == "\033" else 1 if tok == "\ufe0f" else char_width(tok)  # VS16 widens the character before it
+        if tok[0] == "\033" or width <= limit:
+            kept += tok
+    return kept
+
 def wrap_ansi(text: str, limit: int) -> List[str]:
     """Wrap styled text into lines at most limit cells wide; a run wider than a whole line is cut.
 
@@ -246,6 +255,7 @@ class PaneContext:
     oc_tag: str = ""
     omp_tag: str = ""
     pane_needs_input: str = ""
+    alternate_on: str = ""  # "1": a program fills the screen (mactop, vim); what stands above it is the shell's, from before
 
 @dataclass
 class PreviewResult:
@@ -351,11 +361,11 @@ def get_pane_context(pane_id: str) -> Optional[PaneContext]:
     fmt = (
         "#{pane_pid}\t#{pane_current_command}\t#{pane_title}\t#{pane_width}x#{pane_height}\t"
         "#{pane_tty}\t#{@claude-session-id}\t#{@command-code-session-id}\t#{@opencode-session-id}\t"
-        "#{@omp-session-id}\t#{@agy-session-id}\t#{@pane-needs-input}\t#{pane_current_path}"
+        "#{@omp-session-id}\t#{@agy-session-id}\t#{@pane-needs-input}\t#{pane_current_path}\t#{alternate_on}"
     )
     try:
         raw = (subprocess.check_output(["tmux", "display-message", "-p", "-t", pane_id, fmt])
-               .decode("utf-8", errors="ignore").rstrip("\n").split("\t") + [""] * 12)[:12]
+               .decode("utf-8", errors="ignore").rstrip("\n").split("\t") + [""] * 13)[:13]
         if not raw[0]:  # tmux 3.8 prints every field empty, and exits 0, for a pane that no longer exists
             return None
         geom = raw[3]
@@ -363,7 +373,7 @@ def get_pane_context(pane_id: str) -> Optional[PaneContext]:
         return PaneContext(
             pane_id=pane_id, pid=raw[0], current_command=raw[1] or "shell", title=raw[2] or pane_id,
             width=w, height=h, tty=raw[4], claude_sid=raw[5], cmd_code_sid=raw[6],
-            oc_tag=raw[7], omp_tag=raw[8], agy_tag=raw[9], pane_needs_input=raw[10], cwd=raw[11]
+            oc_tag=raw[7], omp_tag=raw[8], agy_tag=raw[9], pane_needs_input=raw[10], cwd=raw[11], alternate_on=raw[12]
         )
     except Exception:  # never a stand-in context: its capture error became the preview, and Ctrl-Y copied that
         return None
@@ -1961,7 +1971,7 @@ class SystemMonitorAdapter(BaseAgentAdapter):
             if m in full_desc or m in cmd:
                 cmd = m
                 break
-        harness = "📊 " + cmd[:8].capitalize()
+        harness = "📊 " + cmd.split("-")[0].capitalize()
         title = pane.title if ("monitor" in pane.title.lower() or "btop" in pane.title.lower() or "token" in pane.title.lower()) else f"System Monitor ({cmd})"
         return harness, self.color, 3, 0.0, title, False
 
@@ -1973,7 +1983,7 @@ class SystemMonitorAdapter(BaseAgentAdapter):
         full_history: bool,
         preview_width: int
     ) -> Optional[PreviewResult]:
-        # Let FallbackTuiAdapter capture terminal buffer with de-noising
+        # Let FallbackTuiAdapter show its screen
         return None
 
 
@@ -2018,14 +2028,18 @@ class FallbackTuiAdapter(BaseAgentAdapter):
         clean_t = disp_t.split("|")[0].strip("[]* ")
         geom = f"{pane.width}x{pane.height}" if pane.width and pane.height else ""
 
+        # What fills the screen shows as it is: above it stands only what the shell said before, and its borders are no noise
+        picture = pane.alternate_on == "1"
         try:
-            scrollback = "-" if full_history else "-200"
+            span = [] if picture else ["-J", "-S", "-" if full_history else "-200"]
             raw = subprocess.check_output([
-                "tmux", "capture-pane", "-epJ", "-S", scrollback, "-t", pane.pane_id
+                "tmux", "capture-pane", "-ep", *span, "-t", pane.pane_id
             ]).decode("utf-8", errors="ignore")
 
             # the pane's own text and colours: rendering it as markdown made diff lines bullets, # comments headings, and ate ` and **
-            content = denoise_terminal_text(raw)
+            content = raw.rstrip("\n") if picture else denoise_terminal_text(raw)
+            if picture and preview_width:  # rows that wrap tear the picture apart
+                content = "\n".join(crop_ansi(line, preview_width) for line in content.split("\n"))
 
             source_label = f"{pane.current_command} · {clean_t[:35]}"
             if geom:

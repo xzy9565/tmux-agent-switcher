@@ -24,6 +24,7 @@ class PaneContext:
     oc_tag: str = ""
     omp_tag: str = ""
     pane_needs_input: str = ""
+    alternate_on: str = ""  # "1": a program fills the screen (mactop, vim); what stands above it is the shell's, from before
 
 
 @dataclass

@@ -4,10 +4,10 @@ import json
 import os
 import unittest
 from tmux_agent_switcher.core.config import (
-    C_RESET, C_PEACH, C_ICE_BLUE, C_MINT, str_display_width
+    ANSI_SEQ, crop_ansi, C_RESET, C_PEACH, C_ICE_BLUE, C_MINT, str_display_width
 )
 from tmux_agent_switcher.core.types import PaneContext
-from tmux_agent_switcher.core.tmux import ProcessTree
+from tmux_agent_switcher.core.tmux import ProcessTree, get_pane_context
 from tmux_agent_switcher.notifications.context import _tmux_cmd
 from tmux_agent_switcher.formatters.markdown import style_inline, render_md, wrap_text
 from tmux_agent_switcher.formatters.table import render_table
@@ -418,6 +418,36 @@ class TestDenoiser(unittest.TestCase):
         pane = PaneContext(pane_id="%9", pid="1", current_command="zsh", title="zsh")
         with patch("subprocess.check_output", return_value=screen.encode()):
             self.assertEqual(FallbackTuiAdapter().get_preview(pane, "", [], False, 80).content, screen)
+
+    def test_a_full_screen_program_previews_as_it_is_on_screen(self):
+        # what the shell said before it stood above it, its title and borders were gone as noise, and each row wrapped by a cell
+        import shutil
+        import subprocess
+        import tempfile
+        import time
+        from unittest.mock import patch
+        if not shutil.which("tmux"):
+            self.skipTest("needs tmux")
+        rows = ["TOKEN MONITOR │ [1]", "╭────────────────╮", "│ \033[42m 53% \033[49m 内存      │", "╰────────────────╯"]
+        with tempfile.TemporaryDirectory() as d:
+            with open(f"{d}/screen", "w", encoding="utf-8") as f:
+                f.write("said before\n" * 20 + "\033[?1049h\033[H" + "\n".join(rows))
+            server = ["tmux", "-S", f"{d}/socket", "-f", os.devnull]
+            subprocess.run([*server, "new-session", "-d", "-x", "30", "-y", "6", f"cat '{d}/screen'; sleep 60"], check=True)
+            with patch.dict(os.environ, {"TMUX": f"{d}/socket,0,0"}):
+                for _ in range(50):
+                    whole, cut = (FallbackTuiAdapter().get_preview(get_pane_context("%0"), "", [], False, width).content for width in (0, 12))
+                    if "╰" in whole:
+                        break
+                    time.sleep(0.1)
+            subprocess.run([*server, "kill-server"], capture_output=True)
+        self.assertEqual(ANSI_SEQ.sub("", whole).split("\n"), [ANSI_SEQ.sub("", row) for row in rows])
+        self.assertIn("\033[42m 53% ", whole)
+        self.assertEqual([str_display_width(row) for row in cut.split("\n")], [12, 12, 12, 12])
+
+    def test_a_row_cut_to_width_keeps_the_codes_the_next_one_builds_on(self):
+        for row, limit, expected in (("ab  cd", 5, "ab  c"), ("\033[31mab你\033[1mc\033[0m", 3, "\033[31mab\033[1m\033[0m"), ("你好", 4, "你好"), ("⚠️ab", 2, "⚠️")):
+            self.assertEqual(crop_ansi(row, limit), expected)
 
 
 class TestDuckTurnsExtraction(unittest.TestCase):

@@ -141,6 +141,16 @@ def _cut(run: str, n: int):
     return run, ""
 
 
+def crop_ansi(line: str, limit: int) -> str:
+    """Styled text up to limit cells. Its later codes stay: a captured screen carries its style on into the next line."""
+    kept, width = "", 0
+    for tok in re.findall(r"\033\]8;;[^\033]*\033\\|\033\[[0-9;]*m|.", line):
+        width += 0 if tok[0] == "\033" else 1 if tok == "\ufe0f" else char_width(tok)  # VS16 widens the character before it
+        if tok[0] == "\033" or width <= limit:
+            kept += tok
+    return kept
+
+
 def wrap_ansi(text: str, limit: int) -> List[str]:
     """Wrap styled text into lines at most limit cells wide; a run wider than a whole line is cut.
 

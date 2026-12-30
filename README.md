@@ -55,7 +55,7 @@ Dialogue comes from each agent's own session store, not from the screen:
 ### 🎨 3. Terminal Markdown Engine & Unicode Tables
 - **Inline ANSI Styler**: High-contrast syntax highlighting for code spans (peach), bold, italic, strikethrough, and clickable OSC 8 terminal hyperlinks (`[label](url)`).
 - **Unicode Box-Drawing Tables**: Formats GFM Markdown tables into clean Unicode box borders (`┌─┬─┐`, `│`, `├─┼─┤`, `└─┴─┘`), with strict double-width CJK (Chinese, Japanese, Korean) display alignment.
-- **Shell-Pane De-Noiser**: A pane without a known agent previews as its own screen, colours included, minus agent TUI chrome: status bars and key hints, orphan border lines, and HTTP chunk/truncation noise. Everything else shows as it is on screen.
+- **Shell-Pane De-Noiser**: A pane without a known agent previews as its own screen, colours included, minus agent TUI chrome: status bars and key hints, orphan border lines, and HTTP chunk/truncation noise. Everything else shows as it is on screen, and so does all of a program that fills the screen (`mactop`, `vim`), cut to the preview's width.
 
 ### 📋 4. Smart OSC 52 Clipboard Synchronization
 - Press `Ctrl-Y` in the switcher to copy the selected pane's dialogue as its Markdown source (`👤 YOU` / `🤖 AGENT` turns, with links, code and tables intact; a shell pane gives its screen text) to both your Tmux paste buffer and native system clipboard (`pbcopy` / `wl-copy` / `xclip`). The toast says where it went, or that the copy failed.
@@ -240,7 +240,7 @@ bind Space display-popup -w 88% -h 82% -E "tmux-agent-switcher run"
 | **xAI Grok** | `grok` | Process tree (`grok`) | `~/.grok/sessions/<url-quoted cwd>/<sid>/chat_history.jsonl` (+ `active_sessions.json` pid) |
 | **Command Code** | `command-code` | Process tree (`command-code`) / `@command-code-session-id` | `~/.commandcode/projects/**/<sid>.jsonl` |
 | **Oh My Pi (OMP)** | `omp` | Process tree (`omp`) | `~/.omp/agent/sessions/*/*.jsonl` |
-| **System Monitors** | `system-monitor` | [`token-monitor`](https://github.com/xzy9565/token-monitor), `btop`, `htop`, `mactop`, `top` | Tmux screen capture (via the fallback) |
+| **System Monitors** | `system-monitor` | [`token-monitor`](https://github.com/xzy9565/token-monitor), `btop`, `htop`, `mactop`, `top` | Its screen as it is (via the fallback) |
 | **Tier 1 Universal Fallback** | `fallback` | Standard shells (`zsh`, `bash`, `fish`) | Tmux screen capture + agent-chrome de-noiser |
 | **OSC 7501 Protocol** | `osc-7501` | None yet: `detect()` returns `False` | Placeholder for [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) |
 

@@ -105,11 +105,11 @@ def get_pane_context(pane_id: str) -> Optional[PaneContext]:
     fmt = (
         "#{pane_pid}\t#{pane_current_command}\t#{pane_title}\t#{pane_width}x#{pane_height}\t"
         "#{pane_tty}\t#{@claude-session-id}\t#{@command-code-session-id}\t#{@opencode-session-id}\t"
-        "#{@omp-session-id}\t#{@agy-session-id}\t#{@pane-needs-input}\t#{pane_current_path}"
+        "#{@omp-session-id}\t#{@agy-session-id}\t#{@pane-needs-input}\t#{pane_current_path}\t#{alternate_on}"
     )
     try:
         raw = (subprocess.check_output(["tmux", "display-message", "-p", "-t", pane_id, fmt])
-               .decode("utf-8", errors="ignore").rstrip("\n").split("\t") + [""] * 12)[:12]
+               .decode("utf-8", errors="ignore").rstrip("\n").split("\t") + [""] * 13)[:13]
         if not raw[0]:  # tmux 3.8 prints every field empty, and exits 0, for a pane that no longer exists
             return None
         geom = raw[3]
@@ -117,7 +117,7 @@ def get_pane_context(pane_id: str) -> Optional[PaneContext]:
         return PaneContext(
             pane_id=pane_id, pid=raw[0], current_command=raw[1] or "shell", title=raw[2] or pane_id,
             width=w, height=h, tty=raw[4], claude_sid=raw[5], cmd_code_sid=raw[6],
-            oc_tag=raw[7], omp_tag=raw[8], agy_tag=raw[9], pane_needs_input=raw[10], cwd=raw[11]
+            oc_tag=raw[7], omp_tag=raw[8], agy_tag=raw[9], pane_needs_input=raw[10], cwd=raw[11], alternate_on=raw[12]
         )
     except Exception:  # never a stand-in context: its capture error became the preview, and Ctrl-Y copied that
         return None

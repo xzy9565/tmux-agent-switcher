@@ -29,7 +29,7 @@ class SystemMonitorAdapter(BaseAgentAdapter):
             if m in full_desc or m in cmd:
                 cmd = m
                 break
-        harness = "📊 " + cmd[:8].capitalize()
+        harness = "📊 " + cmd.split("-")[0].capitalize()
         title = pane.title if ("monitor" in pane.title.lower() or "btop" in pane.title.lower() or "token" in pane.title.lower()) else f"System Monitor ({cmd})"
         return harness, self.color, 3, 0.0, title, False
 
@@ -41,5 +41,5 @@ class SystemMonitorAdapter(BaseAgentAdapter):
         full_history: bool,
         preview_width: int
     ) -> Optional[PreviewResult]:
-        # Let FallbackTuiAdapter capture terminal buffer with de-noising
+        # Let FallbackTuiAdapter show its screen
         return None
