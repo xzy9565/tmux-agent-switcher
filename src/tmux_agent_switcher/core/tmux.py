@@ -1,10 +1,13 @@
 """Tmux interface and process tree discovery utilities."""
 
 import collections
+import ctypes
 import os
 import re
+import struct
 import subprocess
-from typing import Dict, List, Tuple, Optional
+import sys
+from typing import Dict, Iterable, List, Tuple, Optional
 from .types import PaneContext
 
 # Agents are recognised by the program a process runs, never by text in its arguments
@@ -21,16 +24,52 @@ def program_name(cmd: str) -> str:
     return re.sub(r"\.(exe|js|mjs|cjs|ts)$", "", name)
 
 
-class ProcessTree:
-    """Snapshot of the operating system process tree."""
+KINFO_PROC = "=40xi199x17s300xi84x"  # of <sys/sysctl.h>, just its pid, name and parent
 
-    def __init__(self, tty: Optional[str] = None):
+
+def ask_kernel(*mib: int) -> bytes:
+    """What sysctl says on macOS under this name; b"" elsewhere, and about a process that is gone or another user's."""
+    if sys.platform != "darwin":
+        return b""
+    libc, name, size = ctypes.CDLL(None), (ctypes.c_int * len(mib))(*mib), ctypes.c_size_t()
+    if libc.sysctl(name, len(mib), None, ctypes.byref(size), None, 0):
+        return b""
+    size.value += 1 << 16  # for what starts meanwhile
+    answer = ctypes.create_string_buffer(size.value)
+    return b"" if libc.sysctl(name, len(mib), answer, ctypes.byref(size), None, 0) else answer.raw[:size.value]
+
+
+def command_line(pid: int) -> str:
+    said = ask_kernel(1, 49, pid)  # KERN_PROCARGS2: how many arguments, the program's path, zeros, the arguments, the environment
+    count = int.from_bytes(said[:4], sys.byteorder)
+    return b" ".join(said[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0", count)[:count]).decode("utf-8", "replace")
+
+
+class ProcessTree:
+    """Snapshot of the processes under the given ones, the panes' own."""
+
+    def __init__(self, roots: Iterable[str]):
         self.my_pid = str(os.getpid())
         self.tree: Dict[str, List[Tuple[str, str]]] = collections.defaultdict(list)
         self.cmd_of: Dict[str, str] = {}
-        cmd = ["ps", "-t", tty, "-o", "pid,ppid,command"] if tty else ["ps", "-eo", "pid,ppid,command"]
+        try:  # 8 ms, where ps reads the arguments of every process there is for 120
+            table = {pid: (name, parent) for pid, name, parent in struct.iter_unpack(KINFO_PROC, ask_kernel(1, 14, 0))}  # KERN_PROC_ALL
+        except struct.error:
+            table = {}
+        if table.get(os.getpid(), (b"", 0))[1] == os.getppid():  # and laid out as we know it
+            children = collections.defaultdict(list)
+            for pid, (_, parent) in sorted(table.items()):
+                children[parent].append(pid)
+            stack = [int(pid) for pid in roots if pid.isdigit() and int(pid) in table]
+            while stack:
+                pid = stack.pop()
+                name, parent = table[pid]
+                cmd = self.cmd_of[str(pid)] = command_line(pid) or name.partition(b"\0")[0].decode("utf-8", "replace")
+                self.tree[str(parent)].append((str(pid), cmd))
+                stack += children[pid]
+            return
         try:
-            res = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
+            res = subprocess.run(["ps", "-eo", "pid,ppid,command"], capture_output=True, encoding="utf-8", errors="replace", check=False)
             for line in res.stdout.strip().splitlines()[1:]:
                 parts = line.strip().split(None, 2)
                 if len(parts) == 3:

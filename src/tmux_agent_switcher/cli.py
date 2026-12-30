@@ -98,8 +98,8 @@ def index_shared_state() -> Dict[str, Any]:
 
 def cmd_list(args: argparse.Namespace) -> None:
     """Generate ANSI-styled, priority-sorted pane list for fzf."""
-    tree = ProcessTree()
     panes = list_all_panes()
+    tree = ProcessTree(p.pid for p in panes)
     state = index_shared_state()
     state.update({"tree": tree.tree, "cmd_of": tree.cmd_of, "my_pid": tree.my_pid})
     now = state["now"]
@@ -183,7 +183,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
         print(f"{args.pane_id}: no such pane (closed since the list was drawn?)", file=sys.stderr)
         return
 
-    tree = ProcessTree(tty=pane.tty if pane.tty else None)
+    tree = ProcessTree([pane.pid])
     desc_cmd = tree.get_descendants(pane.pid)
     desc_pids = [pane.pid] + tree.get_descendant_pids(pane.pid)  # as in list: the agent can be the pane's own process
     heads = tree.get_agent_heads(pane.pid)

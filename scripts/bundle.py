@@ -90,7 +90,7 @@ import time
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple, Any, Set
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 """
 
     parts = [header]

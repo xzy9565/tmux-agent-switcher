@@ -2,12 +2,14 @@
 
 import json
 import os
+import sys
+import time
 import unittest
 from tmux_agent_switcher.core.config import (
     ANSI_SEQ, crop_ansi, C_RESET, C_PEACH, C_ICE_BLUE, C_MINT, str_display_width
 )
 from tmux_agent_switcher.core.types import PaneContext
-from tmux_agent_switcher.core.tmux import ProcessTree, get_pane_context
+from tmux_agent_switcher.core.tmux import ProcessTree, ask_kernel, get_pane_context
 from tmux_agent_switcher.notifications.context import _tmux_cmd
 from tmux_agent_switcher.formatters.markdown import style_inline, render_md, wrap_text
 from tmux_agent_switcher.formatters.table import render_table
@@ -58,10 +60,35 @@ class TestProcessListing(unittest.TestCase):
             with open(ps, "w") as f:
                 f.write("#!/bin/sh\nprintf '  PID  PPID COMMAND\\n    7     1 claude\\n    8     1 perl caf\\351\\377\\n'\n")
             os.chmod(ps, 0o755)
-            with patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ.get("PATH", "")}):
-                tree = ProcessTree()
+            with patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ.get("PATH", "")}), patch("tmux_agent_switcher.core.tmux.ask_kernel", return_value=b""):
+                tree = ProcessTree(["7"])
         self.assertEqual(tree.cmd_of.get("7"), "claude")
         self.assertIn("8", tree.cmd_of)
+
+    def test_the_kernel_and_ps_tell_the_same(self):
+        # The kernel is asked first, since ps took a third of the list's time reading the arguments of every process there is
+        import subprocess
+        from unittest.mock import patch
+        me, child = str(os.getpid()), subprocess.Popen(["sh", "-c", "sleep 30; echo 'done  中文' --conversation=x"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        try:
+            found = []
+            for answer in (None, b"", b"laid out in some other way", bytes(648 * 2)):  # as it is, on another system, after a change to macOS
+                with patch("tmux_agent_switcher.core.tmux.ask_kernel", **({"return_value": answer} if answer is not None else {"wraps": ask_kernel})), patch("subprocess.run", wraps=subprocess.run) as run:
+                    for _ in range(100):
+                        tree = ProcessTree([me])
+                        if len(tree.tree[str(child.pid)]) == 1:
+                            break
+                        time.sleep(0.05)
+                pid, command = tree.tree[str(child.pid)][0]
+                self.assertIn(pid, tree.get_descendant_pids(me))
+                self.assertEqual(run.called, answer is not None or sys.platform != "darwin")
+                found.append((tree.cmd_of[str(child.pid)], pid, command, tree.cmd_of[me].split()[1:]))
+            self.assertEqual(found[0], ("sh -c sleep 30; echo 'done  中文' --conversation=x", found[1][1], "sleep 30", found[1][3]))
+            self.assertEqual(found, found[:1] * 4)
+        finally:
+            subprocess.run(["pkill", "-P", str(child.pid)], check=False)
 
     def test_notification_ps_helper_survives_non_utf8(self):
         self.assertEqual(_tmux_cmd(["printf", "a\\351b"]), "a\ufffdb")
@@ -573,9 +600,9 @@ class TestAgentDetection(unittest.TestCase):
             with open(os.path.join(d, "ps"), "w") as f:
                 f.write(f"#!/bin/sh\ncat '{d}/table'\n")
             os.chmod(os.path.join(d, "ps"), 0o755)
-            with patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ.get("PATH", "")}):
-                tree = ProcessTree()
-        roots = [pid for pid, ppid, _ in rows if ppid == "1"]
+            roots = [pid for pid, ppid, _ in rows if ppid == "1"]
+            with patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ.get("PATH", "")}), patch("tmux_agent_switcher.core.tmux.ask_kernel", return_value=b""):
+                tree = ProcessTree(roots)
         panes = {pid: PaneContext(pane_id="%" + pid, pid=pid, current_command="zsh", title="t") for pid in roots}
         return {pid: resolve_adapter(p, tree.get_descendants(pid), tree.get_agent_heads(pid)).name for pid, p in panes.items()}
 

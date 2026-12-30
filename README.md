@@ -65,7 +65,7 @@ Dialogue comes from each agent's own session store, not from the screen:
 ### 🚀 5. Zero External Dependencies
 - Built entirely on the **Python 3.9+ standard library** (`sys`, `os`, `subprocess`, `re`, `json`, `sqlite3`, `glob`).
 - No virtual environments, no `pip install`, no compilation toolchains. Runs out-of-the-box on macOS system Python (`/usr/bin/python3`) and standard Linux distros.
-- Measured on a busy macOS laptop with ~50 panes: `list` about 0.4 s, a preview about 0.2 s (full history up to ~0.5 s). Roughly 0.1 s of each call is Python interpreter startup.
+- Measured on a busy macOS laptop with ~50 panes: `list` about 0.2 s, a preview about 0.2 s (full history up to ~0.5 s). Roughly 0.1 s of each call is Python interpreter startup.
 
 ---
 
