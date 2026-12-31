@@ -10,7 +10,7 @@ from tmux_agent_switcher.core.config import (
     ANSI_SEQ, crop_ansi, C_RESET, C_PEACH, C_ICE_BLUE, C_MINT, str_display_width
 )
 from tmux_agent_switcher.core.types import PaneContext
-from tmux_agent_switcher.core.tmux import ProcessTree, ask_kernel, get_pane_context
+from tmux_agent_switcher.core.tmux import ProcessTree, ask_kernel, get_pane_context, list_all_panes
 from tmux_agent_switcher.notifications.context import _tmux_cmd
 from tmux_agent_switcher.formatters.markdown import style_inline, render_md, wrap_text
 from tmux_agent_switcher.formatters.table import render_table
@@ -146,6 +146,26 @@ class TestListCommand(unittest.TestCase):
         self.assertIn("🔔 input", rows["misc:3.2"])
         cleared = {c.args[0][4] for c in tmux.call_args_list}
         self.assertEqual(cleared, {"misc:3.3"})
+
+    def test_a_bell_calls_for_you_unless_notify_rang_it(self):
+        # notify marks the pane that calls, and reading that on the phone ends it; the window's bell went on until you went there
+        import shutil, subprocess, tempfile
+        from unittest.mock import patch
+        if not shutil.which("tmux"):
+            self.skipTest("needs tmux")
+        with tempfile.TemporaryDirectory() as d:
+            server, bells = ["tmux", "-S", f"{d}/socket", "-f", os.devnull], []
+            subprocess.run([*server, "new-session", "-d", "printf '\\a'; sleep 60"], check=True)
+            with patch.dict(os.environ, {"TMUX": f"{d}/socket,0,0"}):
+                for _ in range(50):
+                    if list_all_panes()[0].bell_flag == "1":
+                        break
+                    time.sleep(0.1)
+                for notify, mark in (("none", "on"), ("bell", "on"), ("all", ""), ("all", "off")):  # "": not set, which means on
+                    subprocess.run([*server, "set", "-g", "@agent-switcher-notify", notify, ";", "set", "-g", "@agent-switcher-mark-input", mark], check=True)
+                    bells.append(list_all_panes()[0].bell_flag)
+            subprocess.run([*server, "kill-server"], capture_output=True)
+        self.assertEqual(bells, ["1", "0", "0", "1"])
 
     def test_background_work_shows_since_when_its_agent_is_done(self):
         from unittest.mock import patch, MagicMock

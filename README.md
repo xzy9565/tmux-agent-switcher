@@ -39,7 +39,7 @@ This creates the **Blind Multiplexing Problem**:
 
 ### 🔔 1. Attention-Driven Priority Hierarchy
 Instead of arbitrary window numbers, panes are dynamically ranked by urgency:
-- **`🔔 input` (Rank 0)**: Any agent waiting on tool permissions, approval prompts, or terminal bells floats immediately to the top of the list.
+- **`🔔 input` (Rank 0)**: Any agent waiting on tool permissions, approval prompts, or terminal bells floats immediately to the top of the list. (A bell that `@agent-switcher-notify` rings counts only for the pane it marks.)
 - **`⚡ run` / `🐚 shell` (Rank 1)**: A turn in progress (green), or a finished turn whose background shell still runs (cyan).
 - **`💤 idle` (Rank 2)**: Sorted chronologically by the exact timestamp of the last human prompt or assistant reply (`5s`, `12m`, `2h`, `3d`), not synthetic file touch times.
 - **`LIVE` (Rank 3)**: Persistent hardware and token monitors ([`token-monitor`](https://github.com/xzy9565/token-monitor), `btop`, `mactop`).

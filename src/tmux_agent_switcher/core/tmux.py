@@ -113,9 +113,12 @@ class ProcessTree:
 
 def list_all_panes() -> List[PaneContext]:
     """Fetch all panes across all sessions in a single tmux list-panes call."""
+    # Where notify rings the bell, it marks the very pane, too. tmux keeps a bell for the whole window until you go there: it blamed
+    # the window's active pane for what another one said, and kept calling for a reply read on the phone
+    ours = "#{&&:#{m/ri:^(bell|all)$,#{@agent-switcher-notify}},#{m/ri:^(on)?$,#{@agent-switcher-mark-input}}}"
     fmt = (
         "#{session_name}:#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_command}\t"
-        "#{pane_title}\t#{window_bell_flag}\t#{pane_active}\t#{window_active}\t#{@agy-session-id}\t"
+        f"#{{pane_title}}\t#{{?{ours},0,#{{window_bell_flag}}}}\t#{{pane_active}}\t#{{window_active}}\t#{{@agy-session-id}}\t"
         "#{@pane-needs-input}\t#{@command-code-session-id}\t#{@claude-session-id}\t#{pane_current_path}\t"
         "#{session_attached}\t#{@opencode-session-id}\t#{@omp-session-id}\t#{pane_tty}\t"
         "#{pane_width}\t#{pane_height}\t#{pane_id}\t#{pid}\t#{@pane-alert-held}\t#{alternate_on}"
