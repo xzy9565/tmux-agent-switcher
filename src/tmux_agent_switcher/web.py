@@ -14,6 +14,7 @@ import textwrap
 import threading
 import time
 import zlib
+from collections import Counter
 from typing import Any, Callable, Dict, List, Tuple
 from urllib.parse import parse_qs
 
@@ -26,6 +27,7 @@ WEB_TURNS, WEB_MORE = 20, 30  # messages a pane opens with, and how many scrolli
 WEB_KEYS = {"Up": "↑", "Down": "↓", "Enter": "⏎", "Escape": "Esc"}
 WEB_STATES = {"input": "🔔 Needs you", "run": "⚡ Running", "shell": "🐚 Background work", "idle": "💤 Idle"}
 WEB_REPLIES = ("ok", "go", "continue", "yes")
+WEB_LINES = {"claude": 6, "agy": 5}  # a pane lower than that shows nothing of its agent's input box (Claude Code 2.1.354, AGY 1.6.6)
 
 
 def web_secret() -> str:
@@ -63,20 +65,24 @@ def type_text(pane_id: str, text: str) -> bool:
     A menu without an input box ("Do you trust this folder?") drops the paste, and Enter would take its highlighted
     answer, usually Yes. So would a menu that pops up now, and it may quote the very text ("Run git push?").
     """
-    end = re.sub(r"[\s│┃]+", "", text)[-12:]
+    whole = re.sub(r"[\s│┃]+", "", text)
+    size = min(len(whole), 12)
+    parts = {whole[i:i + size] for i in range(len(whole) - size + 1)}
 
-    def shown() -> int:  # how often the end of text is on screen, however it wraps between the box's borders
+    def shown() -> "Counter[str]":  # what of the text is on screen, however it wraps between the box's borders
         lines = [re.sub(r"[\s│┃]+", "", line).lstrip("❯>›") for line in tmux_text("capture-pane", "-p", "-t", pane_id).splitlines()]
-        if len(end) < 12 and "\n" not in text:  # "y" has to be a line of its own: a menu popping up now holds a y, too
-            return lines.count(end)
-        return sum("".join(lines).count(s) for s in (end, "[Pasted"))  # agents fold a long paste into "[Pasted …]"
+        if len(whole) < 12 and "\n" not in text:  # "y" has to be a line of its own: a menu popping up now holds a y, too
+            return Counter(line for line in lines if line == whole)
+        screen = "".join(lines)  # any part will do: in a low pane Claude's box goes on below the edge, and the end of the text with it
+        found = (screen[i:i + size] for i in range(len(screen)))
+        return Counter(part for part in found if part in parts) + Counter(re.findall(r"\[Pasted", screen))  # agents fold a long paste into that
 
     before, asked, buf = shown(), read_menu(pane_id).get("id"), "web-" + os.urandom(4).hex()
     tmux_text("load-buffer", "-b", buf, "-", stdin=text)
     tmux_text("paste-buffer", "-dpr", "-b", buf, "-t", pane_id)
     for _ in range(30 if asked else 60):  # a busy Mac takes seconds to show it
         time.sleep(0.1)
-        if shown() > before:
+        if shown() - before:  # something of it shows more often than it did
             menu = read_menu(pane_id)
             if menu and menu["id"] != asked:
                 break
@@ -857,6 +863,10 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
                 if not pick(at, form.get("ask", ""), int(form["pick"]), form.get("name", "")):
                     return "Not chosen: it asks something else now, or did not react. Look again."
             elif text.strip():
+                lines = int(row["pane"].height or 99)
+                if lines < WEB_LINES.get(row["agent"], 0):  # typed all the same, it would pile up in there with every new try
+                    return (f"Not sent: this pane is only {lines} lines high on the Mac, too low for its agent to show an input box. Make it "
+                            "higher there, then send it again.")
                 said = web_said(dialogue(row))[1]
                 if form.get("last", web_last(said)) != web_last(said):
                     return "Not sent: it has said something new. Look again."

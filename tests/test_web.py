@@ -67,6 +67,15 @@ class TestTypeText(unittest.TestCase):
                             ("x\n" * 40, "❯ [Pasted text #1 +40 lines]")):
             self.assertEqual(self.type(text, "❯ ", shown), (True, ["Enter"]), text)
 
+    def test_a_low_pane_shows_only_a_row_from_the_middle(self):  # Claude Code 2.1.354 in 68x7: its box goes on below the edge
+        text = ("Look at the failing test first and tell me why it fails. Then fix the cause and not the test, run the whole suite again and tell me "
+                "what changed. If anything else looks wrong on the way, write it down for later instead of fixing it now, and stop before you commit.")
+        row, rule = "  tell me what changed. If anything else looks wrong on the way,\n", "─" * 55
+        empty, low = f"⏺ Done.\n{rule}\n❯ \n", f"⏺ Done.\n─── ↑ 2 more {rule}\n{row}"
+        self.assertEqual(self.type(text, empty, low), (True, ["Enter"]))
+        self.assertEqual(self.type(text, low, low), (False, []))  # it was there before: this paste got lost
+        self.assertEqual(self.type(text, row + empty, row + low), (True, ["Enter"]))  # sent again while the first one still shows
+
     def test_the_same_word_already_on_screen_does_not_count(self):
         self.assertEqual(self.type("ok", "❯ ok\n⏺ done\n❯ ", "❯ ok\n⏺ done\n❯ "), (False, []))
 
@@ -557,6 +566,13 @@ class TestServer(unittest.TestCase):
             self.assertNotIn("data-types", self.ask("s3cret/p/7-9")[1])
         self.typed.assert_not_called()
         self.assertEqual(set(self.keys), {"leaves copy mode"})
+
+    def test_nothing_is_typed_where_the_agent_has_no_room_for_its_box(self):  # each try left the text in there once more, unseen
+        for agent, height, code in (("claude", "5", 409), ("claude", "6", 200), ("agy", "4", 409), ("agy", "5", 200), ("opencode", "3", 200)):
+            self.typed.reset_mock()
+            self.row.update(agent=agent, pane=PaneContext("my proj:1.2", "1", agent, "t", tmux_id="%7", server="9", height=height))
+            self.assertEqual(self.ask("s3cret/p/7-9", text="hi")[0], code, (agent, height))
+            self.assertEqual(self.typed.called, code == 200, (agent, height))
 
 
 class TestMarkdown(unittest.TestCase):
