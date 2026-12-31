@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -234,6 +235,29 @@ class TestNotificationGatewayRegression(unittest.TestCase):
         self.assertEqual(args[args.index("-activate") + 1], "com.mitchellh.ghostty")
         self.assertEqual(args[args.index("-group") + 1], "%45")  # a newer banner for the pane replaces this one
         self.assertEqual(self.popen_input, ["(done)"])  # as -message, "(done)" parses as a plist and shows nothing
+
+    def test_a_terminal_that_takes_nothing_more_holds_up_no_alert(self):
+        # behind an SSH client gone to sleep: every alert left two processes waiting for it, for hours
+        awake, asleep = os.openpty(), os.openpty()
+        os.set_blocking(asleep[1], False)
+        with self.assertRaises(BlockingIOError):
+            while True:
+                os.write(asleep[1], b"x" * 1000)
+        mock_ctx = {"pane": "%45", "location": "misc:1.3", "focused": False, "pane_tty": "", "client_tty": "",
+                    "remote_clients": [(os.ttyname(pty[1]), "xterm-256color") for pty in (asleep, awake)]}
+        with patch("tmux_agent_switcher.notifications.gateway.resolve_notification_context", return_value=mock_ctx), \
+             patch("tmux_agent_switcher.notifications.gateway._tmux_option", side_effect=lambda k, d: "desktop" if "notify" in k else "on"), \
+             patch("subprocess.run", side_effect=self._mock_run):
+            alert = threading.Thread(target=handle_notify, args=("Codex", "Done", "%45"), daemon=True)
+            alert.start()
+            alert.join(5)
+            waits = alert.is_alive()
+            os.read(asleep[0], 100_000)  # lets it go on, if it does
+            alert.join(5)
+        self.assertFalse(waits)
+        self.assertIn(b"\x1b]9;", os.read(awake[0], 1000))  # the next terminal still gets it
+        for fd in (*awake, *asleep):
+            os.close(fd)
 
     def test_reaching_the_pane_takes_its_banner_out_of_notification_center(self):
         with patch("tmux_agent_switcher.notifications.gateway.shutil.which", return_value="/opt/homebrew/bin/terminal-notifier"), \

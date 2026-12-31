@@ -451,7 +451,8 @@ def handle_notify(
     for tty, term in targets:
         if tty and os.path.exists(tty):
             try:
-                with open(tty, "w") as ct:
+                # Not waiting: behind an SSH client gone to sleep a terminal takes nothing more, and every alert hung on it for hours
+                with open(tty, "w", opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK)) as ct:
                     ct.write(_osc9(f"{safe_title} · {safe_ctx}: {safe_msg}", term))
             except Exception:
                 pass
