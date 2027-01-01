@@ -65,6 +65,8 @@ def type_text(pane_id: str, text: str) -> bool:
     A menu without an input box ("Do you trust this folder?") drops the paste, and Enter would take its highlighted
     answer, usually Yes. So would a menu that pops up now, and it may quote the very text ("Run git push?").
     """
+    asked = read_menu(pane_id).get("id", "")
+    number = r"(?:\d+\.(?:\[.\])?)?" if asked else ""  # an answer of your own to a question stands behind one, and maybe a box to tick
     whole = re.sub(r"[\s│┃]+", "", text)
     size = min(len(whole), 12)
     parts = {whole[i:i + size] for i in range(len(whole) - size + 1)}
@@ -72,12 +74,12 @@ def type_text(pane_id: str, text: str) -> bool:
     def shown() -> "Counter[str]":  # what of the text is on screen, however it wraps between the box's borders
         lines = [re.sub(r"[\s│┃]+", "", line).lstrip("❯>›") for line in tmux_text("capture-pane", "-p", "-t", pane_id).splitlines()]
         if len(whole) < 12 and "\n" not in text:  # "y" has to be a line of its own: a menu popping up now holds a y, too
-            return Counter(line for line in lines if line == whole)
+            return Counter(line for line in lines if re.fullmatch(number + re.escape(whole), line))
         screen = "".join(lines)  # any part will do: in a low pane Claude's box goes on below the edge, and the end of the text with it
         found = (screen[i:i + size] for i in range(len(screen)))
         return Counter(part for part in found if part in parts) + Counter(re.findall(r"\[Pasted", screen))  # agents fold a long paste into that
 
-    before, asked, buf = shown(), read_menu(pane_id).get("id"), "web-" + os.urandom(4).hex()
+    before, buf = shown(), "web-" + os.urandom(4).hex()
     tmux_text("load-buffer", "-b", buf, "-", stdin=text)
     tmux_text("paste-buffer", "-dpr", "-b", buf, "-t", pane_id)
     for _ in range(30 if asked else 60):  # a busy Mac takes seconds to show it

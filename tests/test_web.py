@@ -60,6 +60,17 @@ class TestTypeText(unittest.TestCase):
         beside = popped.replace("❯", " ").replace(" tab to amend · esc to cancel", "  Send or clear your message to answer · ctrl+s to stash")
         self.assertEqual(self.type(text, popped, f"{beside}{'─' * 50}\n❯ {text}\n{'─' * 50}\n"), (True, ["Enter"]))  # Claude's box beside its menu
 
+    def test_a_short_answer_of_your_own_is_sent(self):  # Claude Code 2.1.354 shows it behind its number, and the page said "Not sent"
+        row, ticked = "    3. Type something else", "    2. [ ] Olives"
+        for text, menu, typed in (("green", QUESTION, QUESTION.replace("❯ 1.", "  1.").replace(row, "  ❯ 3. green")),
+                                  ("1. A\n2. B", QUESTION, QUESTION.replace("❯ 1.", "  1.").replace(row, "  ❯ 3. 1. A\n       2. B")),
+                                  ("蘑菇", BOXES, BOXES.replace("❯ 1.", "  1.").replace(ticked, "  ❯ 2. [✔] 蘑菇"))):
+            self.assertEqual(self.type(text, menu, typed), (True, ["Enter"]), text)
+            self.assertEqual(self.type(text, menu, menu), (False, []), text)
+        for before in ("⠋ Working…", QUESTION):  # a menu that comes up now has answers of its own
+            self.assertEqual(self.type("Yes", before, PERMISSION), (False, []))
+        self.assertEqual(self.type("ok", "⠋ Working…\n❯ ", "⏺ What is left:\n  1. ok\n❯ "), (False, []))  # nothing was asked
+
     def test_text_in_the_box_is_submitted_however_it_shows(self):
         long = "please look at the failing test and tell me why it fails"
         for text, shown in (("ok", "❯ ok"), ("好", "┃  好"), ("a\nb", "> a\n  b"),
