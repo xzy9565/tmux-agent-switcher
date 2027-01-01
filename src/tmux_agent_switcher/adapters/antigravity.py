@@ -124,12 +124,10 @@ class AntigravityAdapter(BaseAgentAdapter):
         if cid:
             logs = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs")
             tpath = f"{logs}/transcript_full.jsonl"
-            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200))  # type is the third key, after step_index and source
+            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200), full_history)  # type is the third key, after step_index and source
             if not turns:  # no uncut log: the cut one still holds every turn
                 tpath = f"{logs}/transcript.jsonl"
                 turns = extract_duck_turns(read_tail_lines(tpath, full=full_history), full=full_history)
-            if not full_history:
-                turns = turns[-4:]
             if turns:
                 is_live = False
                 try:

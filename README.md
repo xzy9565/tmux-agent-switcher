@@ -48,7 +48,7 @@ Instead of arbitrary window numbers, panes are dynamically ranked by urgency:
 ### 💬 2. Direct-from-Store Semantic Dialogue Preview
 Dialogue comes from each agent's own session store, not from the screen:
 - **Native Store Introspection**: Reads dialogue history directly from local session stores: SQLite databases (`~/.codex/state_N.sqlite`, newest version, honouring `$CODEX_HOME`; `~/.local/share/opencode/opencode.db`) and JSONL logs (`~/.claude*/projects/` for every Claude profile, `~/.gemini/antigravity-cli/brain/`, `~/.omp/agent/sessions/`).
-- **Conversational Bubbles**: Renders turns as structured UI bubbles: purple/amber left-rail pills for human prompts (`👤 YOU` / `⚡ YOU (Active)`) and formatted Markdown for assistant responses.
+- **Conversational Bubbles**: Renders turns as structured UI bubbles: purple/amber left-rail pills for human prompts (`👤 YOU` / `⚡ YOU (Active)`) and formatted Markdown for assistant responses. The reply a turn ends on stays, also when a timer or a finished background task began that turn, not you (Claude Code, AGY, OpenCode).
 - **Logs of Any Size**: Recent turns come from the last 300–800 KB of a log, never the whole file: a 300 MB session previews in about 0.2 s. Full history streams Claude's and AGY's logs from the start and keeps only what was said, not the tool output that fills them, so it reaches back to your first prompt (all 432 turns of a 580 MB session in 0.7 s, in 30 MB of memory). Of the other agents' logs it reads the last 32 MB.
 - **Dynamic History Slicing**: Defaults to the last 4 conversational turns. Tap `Ctrl-O` in the preview to toggle **Full History** on the fly.
 
@@ -192,8 +192,8 @@ ln -sf ~/.tmux/plugins/tmux-agent-switcher/bin/tmux-agent-switcher ~/.local/bin/
 `tmux-agent-switcher serve` is a small web page for your phone. Its list starts with what you have not read, in bold with a red dot,
 and quotes what an agent asks. Below, the one you talked with last comes first; what a timer or another agent makes one say does not
 count. A ring turns beside those at work. The list keeps itself up to date within about 3 seconds, and pulling it down asks at once.
-A pane opens where the last exchange begins, with a message box, and an agent's menu becomes numbered buttons to tap. Your phone's
-own keyboard does the voice input.
+A pane opens at its newest reply, or at your message right before it, with a message box, and an agent's menu becomes numbered
+buttons to tap. Your phone's own keyboard does the voice input.
 
 1. Start it with tmux: `set -g @agent-switcher-web 'on'`, then reload `~/.tmux.conf`. It listens on `127.0.0.1:8732` only.
    After an update of the plugin, `pkill -f 'tmux-agent-switcher serve'` and reload once more.

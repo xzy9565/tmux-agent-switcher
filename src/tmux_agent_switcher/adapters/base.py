@@ -143,8 +143,8 @@ def record_text(val: Any) -> str:
 
 
 def said_in(line: str) -> Optional[Tuple[str, str]]:
-    """("user" or "assistant", the words) of a log record, None if nobody speaks in it. One reader for the schemas of
-    Claude, AGY, Codex, Cursor, Grok, Command Code, and OMP."""
+    """("user", "assistant" or, where the log tells that a turn ends on it, "reply"; the words) of a log record, None if nobody
+    speaks in it. One reader for the schemas of Claude, AGY, Codex, Cursor, Grok, Command Code, and OMP."""
     if not line.strip():
         return None
     try:
@@ -182,15 +182,23 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
     if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
         text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
     text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
-    return ("user" if role in USER_TAGS else "assistant", text) if text else None
+    if not text or role in USER_TAGS:
+        return ("user", text) if text else None
+    # Claude says why each message stopped. AGY calls a tool in every one but a turn's last
+    ends = msg.get("stop_reason") not in (None, "tool_use") or d.get("type") == "PLANNER_RESPONSE" and not d.get("tool_calls")
+    return "reply" if ends else "assistant", text
 
 
 def pair_turns(said: Iterable[Optional[Tuple[str, str]]], full: bool = False) -> List[Dict[str, str]]:
-    """Turns, oldest first, from what was said, newest first: each prompt with the last words said before the next one."""
+    """Turns, oldest first, from what was said, newest first: each prompt with the last words said before the next one. A turn that
+    a timer or a finished task began has no prompt, but its reply stays. Without full at least four turns, from a prompt on."""
     turns: List[Dict[str, str]] = []
     curr = {"user": "", "assistant": ""}
     for role, text in filter(None, said):
-        if role == "assistant":
+        if role != "user":
+            if role == "reply" and curr["assistant"]:
+                turns.append(curr)
+                curr = {"user": "", "assistant": ""}
             curr["assistant"] = curr["assistant"] or text
             continue
         curr["user"] = text
@@ -205,14 +213,14 @@ def pair_turns(said: Iterable[Optional[Tuple[str, str]]], full: bool = False) ->
 
 
 def extract_duck_turns(lines: List[str], full: bool = False) -> List[Dict[str, str]]:
-    """The turns in a log's lines, only the last four without full."""
+    """The turns in a log's lines, only the recent ones without full."""
     return pair_turns(map(said_in, reversed(lines)), full)
 
 
 _READ: Dict[str, Tuple[int, int, List[Tuple[str, str]]]] = {}  # log -> which file it was, how far it was read, what was said there
 
 
-def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str]]:
+def read_turns(path: str, is_turn: Callable[[bytes], Any], full: bool = True) -> List[Dict[str, str]]:
     """Every turn of a log that only grows, whatever its size: just the words are kept, never its tool output, and a server
     that asks again reads on from where it stopped."""
     file, at, said = _READ.pop(path, (0, 0, []))
@@ -236,7 +244,7 @@ def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str
     _READ[path] = file, at, said + new  # a list of its own: another request may be going through the old one
     while len(_READ) > 100:
         _READ.pop(next(iter(_READ)), None)
-    return pair_turns(reversed(said + new + [unfinished]), full=True)
+    return pair_turns(reversed(said + new + [unfinished]), full)
 
 
 class BaseAgentAdapter:

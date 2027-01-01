@@ -487,6 +487,7 @@ h1 small{display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis}.in
 #eye{font:600 13px/1 ui-monospace,Menlo,monospace;padding:0 10px;min-width:44px;height:44px}#eye.on{background:#6d28d9}
 .turn{margin:18px 16px;overflow-wrap:anywhere;scroll-margin-top:calc(76px + env(safe-area-inset-top))}
 .you{background:var(--you);width:fit-content;max-width:84%;margin-left:auto;padding:9px 14px;border-radius:16px}.waits{opacity:.65;white-space:pre-line}.peer{background:var(--up);color:var(--dim)}
+.turn:not(.you)+.turn:not(.you){border-top:1px solid var(--line);padding-top:18px}
 .folds:not(.open){max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,#0003);mask-image:linear-gradient(#000 55%,#0003)}
 .turn>:first-child{margin-top:0}.turn>:last-child{margin-bottom:0}p,pre,blockquote,.table{margin:.6em 0}
 .turn h2,.turn h3,.turn h4{margin:1.2em 0 .4em;line-height:1.35}.turn h2{font-size:20px}.turn h3{font-size:18px}.turn h4{font-size:16px}
@@ -545,8 +546,11 @@ function swap(into, html) {
   const [e, r] = seen.find(([e]) => e.isConnected) ?? []; if (e && (scrollY || shown)) scrollBy(0, e.getBoundingClientRect().top - r.top);
 }
 
-// A new reply is read from where its exchange starts, not from its end, and a monitor from its top. That one says something new all the time
-const land = () => { const you = all('#pane .you').pop(); $('#before .fit') ? scrollTo(0, 0) : you && !$('#menu, #screen') ? you.scrollIntoView() : bottom() };
+// A new reply is read from its start, or from your message right before it, and a monitor from its top. That one says something new all the time
+const land = () => {
+  const turns = all('#pane .turn:not(#before)'), it = turns.pop(), you = turns.pop(), from = you?.matches('.you') ? you : it;
+  $('#before .fit') ? scrollTo(0, 0) : from && !$('#menu, #screen') ? from.scrollIntoView() : bottom();
+};
 
 function draw() {
   const v = view(); if (!shown) return swap(rows, v.html), filter();

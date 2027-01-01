@@ -619,6 +619,23 @@ class TestDuckTurnsExtraction(unittest.TestCase):
         )]
         self.assertEqual(extract_duck_turns(lines), [{"user": "fix the bug", "assistant": "Fixed."}])
 
+    def test_every_reply_a_turn_ended_on_stays_whoever_began_the_next_one(self):
+        # A timer's hourly replies had no prompt between them: each took the place of the one before, a morning report as well
+        claude = lambda text, why="end_turn": {"type": "assistant", "message": {"role": "assistant", "stop_reason": why, "content": [{"type": "text", "text": text}]}}
+        timer = {"type": "user", "isMeta": True, "promptSource": "system", "message": {"role": "user", "content": "[HOURLY SWEEP]"}}
+        task = {"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification/>"}}
+        agy = lambda text, *calls: {"type": "PLANNER_RESPONSE", "content": text, **({"tool_calls": calls} if calls else {})}
+        woken = {"type": "SYSTEM_MESSAGE", "content": "Task id 1 finished"}
+        for ask, step, ends, begins in (
+                ({"type": "user", "message": {"role": "user", "content": "watch it"}}, claude("Let me look.", "tool_use"), claude, (timer, task)),
+                ({"type": "USER_INPUT", "content": "watch it"}, agy("Let me look.", {"name": "run_command"}), agy, (woken, woken))):
+            log = [ask, step, ends("Watching."), begins[0], step, ends("10:23 nothing"), begins[1], ends("11:23 a letter"), begins[0], step]
+            turns = [("watch it", "Watching."), ("", "10:23 nothing"), ("", "11:23 a letter"), ("", "Let me look.")]  # the last one still goes on
+            for full in (True, False):
+                self.assertEqual([tuple(t.values()) for t in extract_duck_turns([json.dumps(r) for r in log], full)], turns)
+            long = [ask, ends("old"), *log, *[begins[0], ends("12:23 nothing")] * 9]  # "recent" reaches back to what you asked last
+            self.assertEqual([t["user"] for t in extract_duck_turns([json.dumps(r) for r in long])], ["watch it", *[""] * 11])
+
     def test_format_turns(self):
         turns = [{"user": "Hello agent", "assistant": "Hello user"}]
         bubble = format_turns(turns, live=True, full_history=False, preview_width=80)
@@ -929,6 +946,7 @@ class TestAntigravityAdapter(unittest.TestCase):
             fallback = plain(AntigravityAdapter().get_preview(pane, "", [], False, 200).content)
         for ask in ("ask 1", "ask 2", "ask 3", "ask 4"):
             self.assertIn(ask, recent)
+        self.assertNotIn("ask 0", recent)
         self.assertIn("See the fix in the doc", recent)
         self.assertNotIn("<truncated", recent + full)
         self.assertIn("ask 0", full)
@@ -1029,10 +1047,12 @@ class TestOpenCodeAdapter(unittest.TestCase):
         from tmux_agent_switcher.adapters.opencode import OpenCodeAdapter
         msgs = [
             ("ses_1", "user", {"text": "first question"}),
+            ("ses_1", "assistant", {"content": [{"type": "text", "text": "let me look"}], "finish": "tool-calls"}),
             ("ses_1", "assistant", {"content": [{"type": "reasoning", "text": "private thoughts"},
                                                  {"type": "tool", "name": "shell", "state": {"output": "tool noise"}},
-                                                 {"type": "text", "text": "first answer"}]}),
+                                                 {"type": "text", "text": "first answer"}], "finish": "stop"}),
             ("ses_1", "synthetic", {"text": "<shell state=completed>"}),
+            ("ses_1", "assistant", {"content": [{"type": "text", "text": "the shell is done"}], "finish": "stop"}),
             ("ses_1", "user", {"text": "second question"}),
             ("ses_1", "assistant", {"content": [{"type": "text", "text": "second answer"}]}),
         ]
@@ -1041,9 +1061,9 @@ class TestOpenCodeAdapter(unittest.TestCase):
             pane = PaneContext(pane_id="%1", pid="1", current_command="opencode.exe", title="OC | [Coder]", oc_tag="ses_1")
             with patch.dict(os.environ, {"HOME": home}):
                 content = OpenCodeAdapter().get_preview(pane, "", [], False, 0).content
-        order = [content.index(s) for s in ("first question", "first answer", "second question", "second answer")]
+        order = [content.index(s) for s in ("first question", "first answer", "the shell is done", "second question", "second answer")]
         self.assertEqual(order, sorted(order))
-        for noise in ("private thoughts", "tool noise", "shell state"):
+        for noise in ("private thoughts", "tool noise", "shell state", "let me look"):
             self.assertNotIn(noise, content)
 
     def test_status_comes_from_the_session_busy_and_idle_times(self):

@@ -859,8 +859,8 @@ def record_text(val: Any) -> str:
     return str(val)
 
 def said_in(line: str) -> Optional[Tuple[str, str]]:
-    """("user" or "assistant", the words) of a log record, None if nobody speaks in it. One reader for the schemas of
-    Claude, AGY, Codex, Cursor, Grok, Command Code, and OMP."""
+    """("user", "assistant" or, where the log tells that a turn ends on it, "reply"; the words) of a log record, None if nobody
+    speaks in it. One reader for the schemas of Claude, AGY, Codex, Cursor, Grok, Command Code, and OMP."""
     if not line.strip():
         return None
     try:
@@ -898,14 +898,22 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
     if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
         text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
     text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
-    return ("user" if role in USER_TAGS else "assistant", text) if text else None
+    if not text or role in USER_TAGS:
+        return ("user", text) if text else None
+    # Claude says why each message stopped. AGY calls a tool in every one but a turn's last
+    ends = msg.get("stop_reason") not in (None, "tool_use") or d.get("type") == "PLANNER_RESPONSE" and not d.get("tool_calls")
+    return "reply" if ends else "assistant", text
 
 def pair_turns(said: Iterable[Optional[Tuple[str, str]]], full: bool = False) -> List[Dict[str, str]]:
-    """Turns, oldest first, from what was said, newest first: each prompt with the last words said before the next one."""
+    """Turns, oldest first, from what was said, newest first: each prompt with the last words said before the next one. A turn that
+    a timer or a finished task began has no prompt, but its reply stays. Without full at least four turns, from a prompt on."""
     turns: List[Dict[str, str]] = []
     curr = {"user": "", "assistant": ""}
     for role, text in filter(None, said):
-        if role == "assistant":
+        if role != "user":
+            if role == "reply" and curr["assistant"]:
+                turns.append(curr)
+                curr = {"user": "", "assistant": ""}
             curr["assistant"] = curr["assistant"] or text
             continue
         curr["user"] = text
@@ -919,12 +927,12 @@ def pair_turns(said: Iterable[Optional[Tuple[str, str]]], full: bool = False) ->
     return turns
 
 def extract_duck_turns(lines: List[str], full: bool = False) -> List[Dict[str, str]]:
-    """The turns in a log's lines, only the last four without full."""
+    """The turns in a log's lines, only the recent ones without full."""
     return pair_turns(map(said_in, reversed(lines)), full)
 
 _READ: Dict[str, Tuple[int, int, List[Tuple[str, str]]]] = {}  # log -> which file it was, how far it was read, what was said there
 
-def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str]]:
+def read_turns(path: str, is_turn: Callable[[bytes], Any], full: bool = True) -> List[Dict[str, str]]:
     """Every turn of a log that only grows, whatever its size: just the words are kept, never its tool output, and a server
     that asks again reads on from where it stopped."""
     file, at, said = _READ.pop(path, (0, 0, []))
@@ -948,7 +956,7 @@ def read_turns(path: str, is_turn: Callable[[bytes], Any]) -> List[Dict[str, str
     _READ[path] = file, at, said + new  # a list of its own: another request may be going through the old one
     while len(_READ) > 100:
         _READ.pop(next(iter(_READ)), None)
-    return pair_turns(reversed(said + new + [unfinished]), full=True)
+    return pair_turns(reversed(said + new + [unfinished]), full)
 
 class BaseAgentAdapter:
     """Base class for agent detection, status tracking, and preview rendering."""
@@ -1873,12 +1881,10 @@ class AntigravityAdapter(BaseAgentAdapter):
         if cid:
             logs = os.path.expanduser(f"~/.gemini/antigravity-cli/brain/{cid}/.system_generated/logs")
             tpath = f"{logs}/transcript_full.jsonl"
-            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200))  # type is the third key, after step_index and source
+            turns = read_turns(tpath, lambda l: TURN_RECORD.search(l, 0, 200), full_history)  # type is the third key, after step_index and source
             if not turns:  # no uncut log: the cut one still holds every turn
                 tpath = f"{logs}/transcript.jsonl"
                 turns = extract_duck_turns(read_tail_lines(tpath, full=full_history), full=full_history)
-            if not full_history:
-                turns = turns[-4:]
             if turns:
                 is_live = False
                 try:
@@ -1957,12 +1963,12 @@ class OpenCodeAdapter(BaseAgentAdapter):
                         rows = conn.execute(
                             "SELECT type, CASE type WHEN 'user' THEN json_extract(data, '$.text') ELSE "
                             "(SELECT group_concat(json_extract(value, '$.text'), char(10)) FROM json_each(data, '$.content') "
-                            "WHERE json_extract(value, '$.type') = 'text') END "
+                            "WHERE json_extract(value, '$.type') = 'text') END, NULLIF(json_extract(data, '$.finish'), 'tool-calls') "
                             "FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') "
                             "ORDER BY seq DESC LIMIT ?",
                             (sid, -1 if full_history else 300)
                         ).fetchall()
-                        recs = [json.dumps({"role": t, "content": txt}) for t, txt in reversed(rows) if txt]
+                        recs = [json.dumps({"role": t, "content": txt, "stop_reason": why}) for t, txt, why in reversed(rows) if txt]
                         turns = extract_duck_turns(recs, full=full_history)
                         if turns:
                             is_live = bool(t_upd) and (time.time() - t_upd / 1000.0) < 120
@@ -3362,6 +3368,7 @@ h1 small{display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis}.in
 #eye{font:600 13px/1 ui-monospace,Menlo,monospace;padding:0 10px;min-width:44px;height:44px}#eye.on{background:#6d28d9}
 .turn{margin:18px 16px;overflow-wrap:anywhere;scroll-margin-top:calc(76px + env(safe-area-inset-top))}
 .you{background:var(--you);width:fit-content;max-width:84%;margin-left:auto;padding:9px 14px;border-radius:16px}.waits{opacity:.65;white-space:pre-line}.peer{background:var(--up);color:var(--dim)}
+.turn:not(.you)+.turn:not(.you){border-top:1px solid var(--line);padding-top:18px}
 .folds:not(.open){max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,#0003);mask-image:linear-gradient(#000 55%,#0003)}
 .turn>:first-child{margin-top:0}.turn>:last-child{margin-bottom:0}p,pre,blockquote,.table{margin:.6em 0}
 .turn h2,.turn h3,.turn h4{margin:1.2em 0 .4em;line-height:1.35}.turn h2{font-size:20px}.turn h3{font-size:18px}.turn h4{font-size:16px}
@@ -3419,8 +3426,11 @@ function swap(into, html) {
   const [e, r] = seen.find(([e]) => e.isConnected) ?? []; if (e && (scrollY || shown)) scrollBy(0, e.getBoundingClientRect().top - r.top);
 }
 
-// A new reply is read from where its exchange starts, not from its end, and a monitor from its top. That one says something new all the time
-const land = () => { const you = all('#pane .you').pop(); $('#before .fit') ? scrollTo(0, 0) : you && !$('#menu, #screen') ? you.scrollIntoView() : bottom() };
+// A new reply is read from its start, or from your message right before it, and a monitor from its top. That one says something new all the time
+const land = () => {
+  const turns = all('#pane .turn:not(#before)'), it = turns.pop(), you = turns.pop(), from = you?.matches('.you') ? you : it;
+  $('#before .fit') ? scrollTo(0, 0) : from && !$('#menu, #screen') ? from.scrollIntoView() : bottom();
+};
 
 function draw() {
   const v = view(); if (!shown) return swap(rows, v.html), filter();

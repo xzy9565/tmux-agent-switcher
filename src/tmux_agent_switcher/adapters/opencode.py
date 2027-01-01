@@ -73,12 +73,12 @@ class OpenCodeAdapter(BaseAgentAdapter):
                         rows = conn.execute(
                             "SELECT type, CASE type WHEN 'user' THEN json_extract(data, '$.text') ELSE "
                             "(SELECT group_concat(json_extract(value, '$.text'), char(10)) FROM json_each(data, '$.content') "
-                            "WHERE json_extract(value, '$.type') = 'text') END "
+                            "WHERE json_extract(value, '$.type') = 'text') END, NULLIF(json_extract(data, '$.finish'), 'tool-calls') "
                             "FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') "
                             "ORDER BY seq DESC LIMIT ?",
                             (sid, -1 if full_history else 300)
                         ).fetchall()
-                        recs = [json.dumps({"role": t, "content": txt}) for t, txt in reversed(rows) if txt]
+                        recs = [json.dumps({"role": t, "content": txt, "stop_reason": why}) for t, txt, why in reversed(rows) if txt]
                         turns = extract_duck_turns(recs, full=full_history)
                         if turns:
                             is_live = bool(t_upd) and (time.time() - t_upd / 1000.0) < 120
