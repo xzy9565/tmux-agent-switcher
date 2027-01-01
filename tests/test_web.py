@@ -29,15 +29,17 @@ PERMISSION_MENU = "Do you want to proceed?\n ❯ 1. Yes\n   2. No"
 
 
 class TestTypeText(unittest.TestCase):
-    def type(self, text, before, after):
-        """Runs type_text on a pane that shows before, then after the paste. Returns its answer and the keys pressed."""
-        screen, keys = [before], []
+    def type(self, text, before, *after):
+        """Runs type_text on a pane that shows before, then one of after with each paste. Returns its answer and the keys pressed."""
+        screen, keys, after, self.pasted = [before], [], list(after), []
 
         def tmux(*args, stdin=""):
             if args[0] == "send-keys":
                 keys.append(args[-1])
+            if args[0] == "load-buffer":
+                self.pasted.append(stdin)
             if args[0] == "paste-buffer":
-                screen[0] = after
+                screen[0] = after.pop(0)
             return screen[0] if args[0] == "capture-pane" else ""
         with patch.object(web, "tmux_text", tmux), patch.object(web.time, "sleep"):
             return web.type_text("%7", text), keys
@@ -86,6 +88,24 @@ class TestTypeText(unittest.TestCase):
         self.assertEqual(self.type(text, empty, low), (True, ["Enter"]))
         self.assertEqual(self.type(text, low, low), (False, []))  # it was there before: this paste got lost
         self.assertEqual(self.type(text, row + empty, row + low), (True, ["Enter"]))  # sent again while the first one still shows
+
+    def test_pictures_are_attached_first_and_enter_waits_for_them_and_the_text(self):
+        one, two, ask = "/tmp/phone-27c35118.jpg", "/tmp/phone-954eee35.jpg", "看这个"
+
+        def agy(pictures, text=""):
+            return f"  ▸ 📎 {pictures} media attached  (ctrl+o to expand)\n{'─' * 50}\n> {text}\n{'─' * 50}\n"
+        for empty, attached, both in (("❯ ", "❯ [Image #8]", f"❯ [Image #8] {ask}"), ("┃ ", "┃ [Image 1]", f"┃ [Image 1] {ask}"), (agy(2), agy(3), agy(3, ask)),
+                                      ("> ", f"> {one}", f"> {one} {ask}")):  # Claude Code 2.1.354, OpenCode 2.3.1, AGY 1.6.7, one that takes no pictures
+            self.assertEqual(self.type(f"{one}\n{ask}", empty, attached, both), (True, ["Enter"]), both)
+            self.assertEqual(self.pasted, [one + " ", ask])
+            self.assertEqual(self.type(f"{one}\n{ask}", empty, empty), (False, []), both)
+            self.assertEqual(self.type(f"{one}\n{ask}", empty, attached, attached), (False, []), both)
+        self.assertEqual(self.type(f"{ask}\n{one}\n{two}\n", "❯ ", "❯ [Image #8]", "❯ [Image #8] [Image #9]", f"❯ [Image #8] [Image #9]\n  {ask}"), (True, ["Enter"]))
+        self.assertEqual(self.pasted, [one + " ", two + " ", ask])
+        self.assertEqual(self.type(one, "❯ ", "❯ [Image #8]"), (True, ["Enter"]))
+        self.assertEqual(self.type(f"{one}\ny", "❯ ", "❯ [Image #8]", PERMISSION_MENU), (False, []))  # that menu has a y of its own
+        self.assertEqual(self.type(one, "⠋ Working…\n❯ ", "⏺ [Image #8]\n" + PERMISSION), (False, []))
+        self.assertEqual(self.type("is this the same picture?", "⠋ Working…\n❯ ", "⏺ [Image #3]\n❯ "), (False, []))  # an old one came into view, not the text
 
     def test_the_same_word_already_on_screen_does_not_count(self):
         self.assertEqual(self.type("ok", "❯ ok\n⏺ done\n❯ ", "❯ ok\n⏺ done\n❯ "), (False, []))
@@ -577,6 +597,27 @@ class TestServer(unittest.TestCase):
             self.assertNotIn("data-types", self.ask("s3cret/p/7-9")[1])
         self.typed.assert_not_called()
         self.assertEqual(set(self.keys), {"leaves copy mode"})
+
+    def test_a_picture_is_kept_for_the_message_that_names_it(self):
+        jpeg = b"\xff\xd8\xff\xe0 a picture"
+
+        def post(path, data, size=0):
+            with socket.create_connection(("127.0.0.1", int(self.base.split(":")[-1].strip("/"))), timeout=5) as phone:
+                phone.sendall(f"POST /{path} HTTP/1.0\r\nContent-Length: {size or len(data)}\r\n\r\n".encode() + data)
+                phone.shutdown(socket.SHUT_WR)
+                head, _, body = phone.makefile("rb").read().partition(b"\r\n\r\n")
+            return int(head.split()[1]), body.decode()
+        code, path = post("s3cret/", jpeg)
+        self.addCleanup(os.unlink, path)
+        self.assertTrue(code == 200 and web.WEB_PICTURE.fullmatch(path), path)
+        with open(path, "rb") as f:
+            self.assertEqual((f.read(), os.stat(path).st_mode & 0o777), (jpeg, 0o600))  # everyone on this machine can look into /tmp
+        for where, data, size, refused in (("wrong/", jpeg, 0, 404), ("s3cret/", b"<html>", 0, 400), ("s3cret/", jpeg, 999, 400), ("s3cret/", jpeg, 5_000_000, 404)):
+            self.assertEqual(post(where, data, size)[0], refused, (where, size))  # the last but one: cut off on its way
+        self.assertIn('waits" id="w0"><p>[Image] 看这个</p>', self.ask("s3cret/p/7-9", text=f"{path}\n看这个")[1])
+        self.typed.assert_called_once_with("%7", f"{path}\n看这个")
+        self.said += "\n\n👤 YOU\n[Image #3] 看这个"  # as Claude logs it
+        self.assertNotIn(b"waits", self.view("s3cret/p/7-9")[2])
 
     def test_nothing_is_typed_where_the_agent_has_no_room_for_its_box(self):  # each try left the text in there once more, unseen
         for agent, height, code in (("claude", "5", 409), ("claude", "6", 200), ("agy", "4", 409), ("agy", "5", 200), ("opencode", "3", 200)):

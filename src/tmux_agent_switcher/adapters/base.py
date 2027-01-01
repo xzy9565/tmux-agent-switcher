@@ -182,6 +182,8 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
     if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
         text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
     text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
+    if d.get("type") == "USER_INPUT":  # AGY logs pictures beside the words. Claude writes [Image #1] into them
+        text = " ".join([*(f"[{m.get('mime_type', 'file').split('/')[0].title()}]" for m in d.get("media") or []), text]).strip()
     if not text or role in USER_TAGS:
         return ("user", text) if text else None
     # Claude says why each message stopped. AGY calls a tool in every one but a turn's last

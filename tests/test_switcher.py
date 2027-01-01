@@ -595,6 +595,9 @@ class TestDuckTurnsExtraction(unittest.TestCase):
         prompt = ("<USER_REQUEST>\nfix it\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\n"
                   "The user changed setting `Model Selection` from None to X.\n</USER_SETTINGS_CHANGE>")
         self.assertEqual(extract_duck_turns([json.dumps({"type": "USER_INPUT", "content": prompt})]), [{"user": "fix it", "assistant": ""}])
+        for text, said in (("fix it", "[Image] [Image] fix it"), ("", "[Image] [Image]")):  # pictures alone left no trace
+            sent = {"type": "USER_INPUT", "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>", "media": [{"mime_type": "image/jpeg", "uri": "/a.jpg"}] * 2}
+            self.assertEqual(extract_duck_turns([json.dumps(sent)]), [{"user": said, "assistant": ""}])
 
     def test_a_prompt_sent_while_claude_works_is_dialogue(self):
         # Shape taken from real transcripts: it arrives mid-turn as an attachment. The same shape carries other agents' messages

@@ -193,7 +193,8 @@ ln -sf ~/.tmux/plugins/tmux-agent-switcher/bin/tmux-agent-switcher ~/.local/bin/
 and quotes what an agent asks. Below, the one you talked with last comes first; what a timer or another agent makes one say does not
 count. A ring turns beside those at work. The list keeps itself up to date within about 3 seconds, and pulling it down asks at once.
 A pane opens at its newest reply, or at your message right before it, with a message box, and an agent's menu becomes numbered
-buttons to tap. Your phone's own keyboard does the voice input.
+buttons to tap. Your phone's own keyboard does the voice input, and ＋ adds pictures to a message: screenshots, or photos you take
+right there.
 
 1. Start it with tmux: `set -g @agent-switcher-web 'on'`, then reload `~/.tmux.conf`. It listens on `127.0.0.1:8732` only.
    After an update of the plugin, `pkill -f 'tmux-agent-switcher serve'` and reload once more.
@@ -217,6 +218,9 @@ taken only while that very question is on the pane's screen. A draft you left in
 your message. Opening a pane on the phone clears its yellow border, as going there does. Menus are read off the screen, tested
 with Claude Code and AGY; for any other, `>_` shows the terminal with ↑ ↓ ⏎ Esc. The terminal and monitors like `mactop` show in their
 own colours, scaled to the phone's width: spread two fingers or turn the phone to read the small print.
+
+Pictures go to `/tmp` on your machine, as JPEGs of up to 4 megapixels and without the place where they were taken. Claude Code, AGY,
+OpenCode and Codex attach them to your message, any other agent gets their paths.
 
 ---
 

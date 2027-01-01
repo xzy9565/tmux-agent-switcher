@@ -898,6 +898,8 @@ def said_in(line: str) -> Optional[Tuple[str, str]]:
     if role in USER_TAGS:  # the memory-recall hook's pointer block, appended to the prompt: its header and "- … (rel N%)" lines
         text = re.sub(r"(?m)^📒 Possibly-relevant notes \(pointer-push.*(?:\n- .*\(rel \d+%\))*", "", text)
     text = drop_tag_lines(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)).strip()
+    if d.get("type") == "USER_INPUT":  # AGY logs pictures beside the words. Claude writes [Image #1] into them
+        text = " ".join([*(f"[{m.get('mime_type', 'file').split('/')[0].title()}]" for m in d.get("media") or []), text]).strip()
     if not text or role in USER_TAGS:
         return ("user", text) if text else None
     # Claude says why each message stopped. AGY calls a tool in every one but a turn's last
@@ -2936,6 +2938,7 @@ WEB_KEYS = {"Up": "↑", "Down": "↓", "Enter": "⏎", "Escape": "Esc"}
 WEB_STATES = {"input": "🔔 Needs you", "run": "⚡ Running", "shell": "🐚 Background work", "idle": "💤 Idle"}
 WEB_REPLIES = ("ok", "go", "continue", "yes")
 WEB_LINES = {"claude": 6, "agy": 5}  # a pane lower than that shows nothing of its agent's input box (Claude Code 2.1.354, AGY 1.6.6)
+WEB_PICTURE = re.compile(r"(/tmp/phone-[0-9a-f]{8}\.jpg)\s*")  # from the phone. macOS itself empties /tmp of what nobody opened for three days
 
 def web_secret() -> str:
     """The path segment that lets a phone in: made once and readable by this user alone, so a saved link keeps working."""
@@ -2965,10 +2968,24 @@ def reads_keys(row: Dict[str, Any]) -> bool:
 def type_text(pane_id: str, text: str) -> bool:
     """Paste text into the agent's input box and submit it. False if the box never showed it, and then Enter isn't pressed.
 
+    Its pictures go first, each in a paste of its own: all but Claude attach them only then. An agent that can't gets the path.
+    """
+    asked = read_menu(pane_id).get("id", "")
+    parts = [path + " " for path in WEB_PICTURE.findall(text)] + [WEB_PICTURE.sub("", text).strip()]
+    if not all(paste_text(pane_id, part, asked) for part in parts if part):
+        return False
+    tmux_text("send-keys", "-t", pane_id, "Enter")
+    return True
+
+def paste_text(pane_id: str, text: str, asked: str) -> bool:
+    """Paste text, or a picture's path, into the agent's input box. Whether the box shows it, and no menu but the one that was asked.
+
     A menu without an input box ("Do you trust this folder?") drops the paste, and Enter would take its highlighted
     answer, usually Yes. So would a menu that pops up now, and it may quote the very text ("Run git push?").
     """
-    asked = read_menu(pane_id).get("id", "")
+    # How agents fold a long text, and how they show a picture: Claude and Codex, OpenCode, AGY
+    folded = r"\[Image#?\d+|\d+mediaattached" if WEB_PICTURE.match(text) else r"\[Pasted"
+    picture = r"(?:\[Image#?\d+\]|\.jpg)"
     number = r"(?:\d+\.(?:\[.\])?)?" if asked else ""  # an answer of your own to a question stands behind one, and maybe a box to tick
     whole = re.sub(r"[\s│┃]+", "", text)
     size = min(len(whole), 12)
@@ -2976,11 +2993,12 @@ def type_text(pane_id: str, text: str) -> bool:
 
     def shown() -> "Counter[str]":  # what of the text is on screen, however it wraps between the box's borders
         lines = [re.sub(r"[\s│┃]+", "", line).lstrip("❯>›") for line in tmux_text("capture-pane", "-p", "-t", pane_id).splitlines()]
-        if len(whole) < 12 and "\n" not in text:  # "y" has to be a line of its own: a menu popping up now holds a y, too
-            return Counter(line for line in lines if re.fullmatch(number + re.escape(whole), line))
-        screen = "".join(lines)  # any part will do: in a low pane Claude's box goes on below the edge, and the end of the text with it
+        screen = "".join(lines)
+        if len(whole) < 12 and "\n" not in text:  # "y" has to be a line of its own, or come after a picture: a menu popping up now holds a y, too
+            return Counter(line for line in lines if re.fullmatch(number + re.escape(whole), line)) + Counter(re.findall(picture + re.escape(whole), screen))
+        # Any part will do: in a low pane Claude's box goes on below the edge, and the end of the text with it
         found = (screen[i:i + size] for i in range(len(screen)))
-        return Counter(part for part in found if part in parts) + Counter(re.findall(r"\[Pasted", screen))  # agents fold a long paste into that
+        return Counter(part for part in found if part in parts) + Counter(re.findall(folded, screen))
 
     before, buf = shown(), "web-" + os.urandom(4).hex()
     tmux_text("load-buffer", "-b", buf, "-", stdin=text)
@@ -2989,10 +3007,7 @@ def type_text(pane_id: str, text: str) -> bool:
         time.sleep(0.1)
         if shown() - before:  # something of it shows more often than it did
             menu = read_menu(pane_id)
-            if menu and menu["id"] != asked:
-                break
-            tmux_text("send-keys", "-t", pane_id, "Enter")
-            return True
+            return not menu or menu["id"] == asked
     return False
 
 # The key hints under a menu tell it from an input box. A working agent's "esc to interrupt" is not one of them
@@ -3396,9 +3411,9 @@ border-radius:22px;border:1px solid #4c4f72;background:var(--up);text-align:left
 #down.new{background:#6d28d9}#off{position:fixed;z-index:2;left:0;right:0;top:calc(64px + env(safe-area-inset-top));margin:auto;width:fit-content;padding:5px 14px;
 font-size:14px;border-radius:14px;background:#7f1d1d}
 #quick{display:flex;gap:8px;margin-bottom:8px}#quick button{padding:0 16px;height:40px;font-size:15px;border-radius:20px}@media(max-height:500px){#quick{display:none}}
-footer.run #quick,footer.menu #quick,main:has(.waits)+footer #quick,footer:has(textarea:focus) #quick,footer:has(textarea:not(:placeholder-shown)) #quick{display:none}
+footer.run #quick,footer.menu #quick,main:has(.waits)+footer #quick,footer:has(textarea:focus,:disabled) #quick,footer:has(textarea:not(:placeholder-shown)) #quick{display:none}
 form{display:flex;align-items:end;gap:8px}textarea{flex:1;min-width:0;padding:9px 14px;border-radius:22px;resize:none;field-sizing:content;max-height:36dvh}
-form button{width:44px;height:44px;padding:0;border-radius:22px;background:#6d28d9;font-size:20px}textarea:placeholder-shown+button{opacity:.4}
+form button{width:44px;height:44px;padding:0;border-radius:22px;background:#6d28d9;font-size:20px}#add{background:var(--line)}textarea:placeholder-shown+button,textarea+:disabled{opacity:.4}
 @media(prefers-reduced-motion:reduce){*,::before{animation-duration:4s!important}}"""
 
 # One page for both views: the list keeps its place while a pane is open, and what was shown once shows again at once.
@@ -3491,7 +3506,7 @@ async function load(post, path = shown, from = view(path).from) {
 function show() {
   const old = view(shown); old.y = atEnd() ? 1e9 : scrollY; old.last = last();
   shown = here(); newAt = Date.now(); lastY = 0; const v = view(), row = document.getElementById('r' + shown.slice(2));
-  top_.hidden = rows.hidden = !!shown; pane.hidden = foot.hidden = !shown; note(''); box.value = localStorage[shown] ?? ''; resume(); down.classList.remove('new');
+  top_.hidden = rows.hidden = !!shown; pane.hidden = foot.hidden = !shown; note(''); box.value = localStorage[shown] ?? ''; resume(); adding(); down.classList.remove('new');
   if (!shown) document.title = 'Agents', pane.replaceChildren(), scrollTo(0, v.y ?? 0);
   else {
     pane.innerHTML = '<header id="head"><a class="back" href="../">‹</a><h1></h1></header><p class="turn"></p><p id="busy">Loading</p>';
@@ -3534,6 +3549,22 @@ async function send(text, more) {
   if (sent) store('sending ' + path), store('tried ' + path), load(0, ''); else b.remove(), unsent(path), load(0, path); // the list you go back to has it on top
 }
 form.onsubmit = e => { e.preventDefault(); send(box.value) };
+// A picture goes to the Mac once it is chosen, and the message, which waits for it, names it by its path there. It goes as a JPEG of up to
+// 4 megapixels: quick to send, never a HEIC, which not every agent reads, and without the place where it was taken
+const adding = () => { const on = !!view().adds; $('#add').textContent = on ? '…' : '＋'; for (const b of all('form button')) b.disabled = on };
+$('#file').onchange = async e => {
+  const path = shown, v = view(); v.adds = 1; adding(); note('');
+  try {
+    for (const file of [...e.target.files]) {
+      const pic = await createImageBitmap(file), k = Math.min(1, Math.sqrt(4e6 / pic.width / pic.height)), c = new OffscreenCanvas(pic.width * k, pic.height * k), to = c.getContext('2d');
+      to.fillStyle = '#fff'; to.fillRect(0, 0, c.width, c.height); to.drawImage(pic, 0, 0, c.width, c.height); // a clear background would turn black
+      const r = await ask(root, {method: 'POST', body: await c.convertToBlob({type: 'image/jpeg', quality: .85}), signal: AbortSignal.timeout(60000)});
+      if (r.code != 200) throw 0;
+      keep((localStorage[path] ?? '').replace(/\S$/, '$&\n') + r.text + '\n', path);
+    }
+  } catch { fail(path, 'Picture not added. Try again.') }
+  v.adds = 0; adding();
+};
 document.addEventListener('click', e => {
   const t = e.target.closest('a, button, .folds'), v = view(), d = t?.dataset; if (!t || e.metaKey || e.ctrlKey) return;
   if ((d.say || d.pick || d.walk) && Date.now() - newAt < 500) return; // too soon to be meant
@@ -3545,6 +3576,7 @@ document.addEventListener('click', e => {
   else if (t == down) bottom();
   else if (t.id == 'eye') { if ((v.screen = !v.screen)) v.read = scrollY; load().then(() => v.screen ? bottom() : scrollTo(0, v.read)) }
   else if (d.say) send(d.say, {last: $('#head').dataset.last});
+  else if (t.id == 'add') $('#file').value = '', $('#file').click();
   else if (d.all) rows.classList.toggle('all');
   else if (d.key) load({key: d.key});
   else if (d.pick || d.walk) {
@@ -3611,7 +3643,7 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
     def still_waiting(at: str, said: List[Tuple[str, str]], works: bool) -> List[str]:
         """Texts sent from here that the dialogue does not hold yet: an agent at work takes them up later."""
         def bare(text: str) -> str:
-            return re.sub(r"\s+", "", text)
+            return re.sub(r"\[Image[ #\d]*\]|\s+", "", text)  # agents number their pictures
         waiting[at] = [(sent, after, text) for sent, after, text in waiting.get(at, []) if time.time() - sent < (3600 if works else 20)
                        and not any(bare(text) in bare(t) for who, t in said[after:] if who == "👤 YOU")]
         return [text for _, _, text in waiting[at]]
@@ -3701,7 +3733,8 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
                        f'<div class="top"{hide[0]}><input id="find" type="search" placeholder="Search" autocomplete="off"><span id="live">Live</span></div><div id="pull"></div>'
                        f'<div id="rows"{hide[0]}>{part if at == "/" else ""}</div><div id="pane"{hide[1]}>{part if at != "/" else ""}</div></main>'
                        f'<footer{hide[1]}><button id="down" aria-label="Latest" hidden>↓</button><p id="note" role="status"></p>'
-                       f'<div id="quick">{quick}</div><form><textarea rows="1" placeholder="Message" aria-label="Message"></textarea>'
+                       f'<div id="quick">{quick}</div><form><button type="button" id="add" aria-label="Add pictures">＋</button>'
+                       '<input type="file" id="file" accept="image/*" multiple hidden><textarea rows="1" placeholder="Message" aria-label="Message"></textarea>'
                        '<button aria-label="Send">↑</button></form></footer><p id="off" role="status" hidden>No connection to the Mac</p>'
                        f'<script nonce="{nonce}">{WEB_JS}</script></body></html>',
                        "text/html", tag, Content_Security_Policy=f"default-src 'none'; style-src 'unsafe-inline'; "
@@ -3714,6 +3747,8 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
         def do_POST(self) -> None:
             at = self.target()
             size = int(self.headers.get("Content-Length") or 0)
+            if at == "/" and size < 5_000_000:
+                return self.keep_picture(self.rfile.read(size), size)
             if at in ("", "/") or size > 200_000:
                 return self.reply(404, "Not found")
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(size).decode("utf-8", "replace")).items()}
@@ -3723,6 +3758,15 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
                     return self.reply(409, refused)
                 done[:] = [*done[-99:], form.get("id", "")]
             self.reply_view(at)
+
+        def keep_picture(self, data: bytes, size: int) -> None:
+            """Save a picture for a message, and say where."""
+            if len(data) < size or not data.startswith(b"\xff\xd8\xff"):  # cut off on its way, or no JPEG
+                return self.reply(400, "Not a picture")
+            path = f"/tmp/phone-{os.urandom(4).hex()}.jpg"
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                f.write(data)
+            self.reply(200, path)
 
         def act(self, at: str, form: Dict[str, str]) -> str:
             """Do to a pane what the phone asks. Returns why not, if so."""
@@ -3758,7 +3802,7 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
                 if not type_text(at, text):
                     return ("Not sent: the text did not show in the input box. The agent may be asking something, or the text is still on "
                             "its way there: look at its terminal (>_) before you send it again.")
-                waiting.setdefault(at, []).append((time.time(), len(said), text))
+                waiting.setdefault(at, []).append((time.time(), len(said), WEB_PICTURE.sub("[Image] ", text)))
             else:
                 return "Nothing to send."
             for _ in range(10):  # the view that goes back shows what this did
