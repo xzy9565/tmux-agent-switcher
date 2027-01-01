@@ -277,7 +277,7 @@ bind Space display-popup -w 88% -h 82% -E "tmux-agent-switcher run"
 | **OpenAI Codex** | `codex` | Process tree (`codex`) | `$CODEX_HOME/state_N.sqlite` + `thread_history_N.sqlite` (newest version) |
 | **Cursor CLI** | `cursor` | Process tree (`cursor-agent`) | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` (the open one via `lsof`) |
 | **OpenCode** | `opencode` | Process tree (`opencode`) / `@opencode-session-id` | `~/.local/share/opencode/opencode.db` (`session_v2` / `session_message`) |
-| **xAI Grok** | `grok` | Process tree (`grok`) | `~/.grok/sessions/<url-quoted cwd>/<sid>/chat_history.jsonl` (+ `active_sessions.json` pid) |
+| **xAI Grok** | `grok`, `agent` | Process tree (`grok`) or pane command (`agent-host-*`) | `~/.grok/agent-host/sessions/<sid>/session.sqlite`, before 2.0 `~/.grok/sessions/<url-quoted cwd>/<sid>/chat_history.jsonl` (+ `active_sessions.json` pid) |
 | **Command Code** | `command-code` | Process tree (`command-code`) / `@command-code-session-id` | `~/.commandcode/projects/**/<sid>.jsonl` |
 | **Oh My Pi (OMP)** | `omp` | Process tree (`omp`) | `~/.omp/agent/sessions/*/*.jsonl` |
 | **System Monitors** | `system-monitor` | [`token-monitor`](https://github.com/xzy9565/token-monitor), `btop`, `htop`, `mactop`, `top` | Its screen as it is (via the fallback) |

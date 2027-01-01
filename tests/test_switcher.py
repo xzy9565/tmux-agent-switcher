@@ -1110,6 +1110,75 @@ class TestGrokAdapter(unittest.TestCase):
         self.assertEqual(age, 1000)
         self.assertIn("Reply in a.", content)
 
+    def test_a_2x_session_is_read_from_its_sqlite_store(self):
+        # Grok 2 left chat_history.jsonl for a blob store; its panes showed the newest 1.x chat of their directory instead
+        import dataclasses, hashlib, shutil, sqlite3, tempfile, urllib.parse
+        from unittest.mock import patch
+        from tmux_agent_switcher.adapters.grok import GrokAdapter, _session_log
+        blobs = {}
+        def field(number, data):
+            data = data if isinstance(data, bytes) else data.encode()
+            size = bytes([len(data)]) if len(data) < 128 else bytes([len(data) & 127 | 128, len(data) >> 7])
+            return bytes([number << 3 | 2]) + size + data
+        def stored(data):
+            key = hashlib.sha256(data).digest()
+            blobs["agentKv:blob:" + key.hex()] = data
+            return key
+        def turn(prompt, *steps):
+            mine = stored(field(1, prompt) + b"\x20\x01")  # a number after the text
+            return stored(field(1, field(1, mine) + b"".join(field(2, stored(s)) for s in steps)))
+        def says(text):
+            return field(1, field(1, text))
+        root = (field(1, stored(b'{"role":"user","content":"what the model still sees"}'))
+                + field(8, turn("first question", says("First answer.")))
+                + field(8, turn("fix the <br> tag " + "长" * 60, field(3, field(1, "Secret thought.")), says("Looking."),
+                                field(2, field(1, "Tool call.")), says("Fixed it."), field(3, field(1, "Another thought."))))
+                + b"\xb2\x02\x02\x08\x01")  # field 38, whose number takes two bytes
+        with tempfile.TemporaryDirectory() as home:
+            old = os.path.join(home, ".grok", "sessions", urllib.parse.quote("/a", safe=""), "s1")
+            store = os.path.join(home, ".grok", "agent-host", "sessions", "s2")
+            os.makedirs(old)
+            os.makedirs(store)
+            with open(os.path.join(old, "chat_history.jsonl"), "w") as f:
+                f.write(json.dumps({"type": "assistant", "content": "Old 1.x reply."}) + "\n")
+            db = sqlite3.connect(os.path.join(store, "session.sqlite"))
+            db.execute("CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+            db.executemany("INSERT INTO cursorDiskKV VALUES (?, ?)", [*blobs.items(), ("agentKv:blob:" + "ff" * 32, root)])
+            db.commit()
+            db.close()
+            with open(os.path.join(store, "meta.json"), "w") as f:
+                json.dump({"latestRootBlobIdHex": "ff" * 32, "updatedAtMs": 5000, "title": "Fix tags"}, f)
+            with open(os.path.join(home, ".grok", "active_sessions.json"), "w") as f:
+                json.dump([{"pid": 10, "session_id": "s2", "cwd": "/a"}], f)
+            adapter, tree = GrokAdapter(), {"tree": {}, "my_pid": "1"}
+            pane = PaneContext(pane_id="%1", pid="10", current_command="agent-host-2.0.", title="grok", cwd="/a")
+            fresh = PaneContext(pane_id="%2", pid="20", current_command="agent-host-2.0.", title="grok", cwd="/a")
+            self.assertTrue(adapter.detect(pane, "", ""))  # started as `agent`, whose name says nothing
+            with patch.dict(os.environ, {"HOME": home}):
+                for full in (False, True):
+                    content = adapter.get_preview(pane, "", ["10"], full, 0).content
+                    for shown in ("first question", "First answer.", "fix the <br> tag", "Fixed it."):
+                        self.assertIn(shown, content)
+                    for hidden in ("still sees", "thought", "Looking", "Tool call", "1.x"):
+                        self.assertNotIn(hidden, content)
+                self.assertEqual(adapter.get_status(pane, "", "", tree)[3], 5)
+                for window, state in (("⚠ Action required - ⠦ - Run ls… - Fix tags - grok", (0, False)), ("Fix tags - grok", (2, False)),
+                                      ("⠋ - Thinking - Fix tags - grok", (1, True))):
+                    _, _, rank, _, title, running = adapter.get_status(dataclasses.replace(pane, title=window), "", "", tree)
+                    self.assertEqual(((rank, running), title), (state, "Fix tags"))
+                # a second chat in the same window, newer but not on screen
+                shutil.copytree(store, store[:-2] + "s3")
+                with open(os.path.join(store[:-2] + "s3", "meta.json"), "w") as f:
+                    json.dump({"latestRootBlobIdHex": "ee" * 32, "updatedAtMs": 9000, "title": "写一个关于灯塔的长故事并检查"}, f)
+                with open(os.path.join(home, ".grok", "active_sessions.json"), "w") as f:
+                    json.dump([{"pid": 10, "session_id": s, "cwd": "/a"} for s in ("s2", "s3")], f)
+                for window, age in (("Fix tags - grok", 5), ("写一个关于灯塔的长… - grok", 9), ("⠋ - Waiting for response… - grok", 9)):
+                    found = _session_log(dataclasses.replace(pane, title=window), ["10"])
+                    self.assertEqual(json.load(open(os.path.join(os.path.dirname(found), "meta.json")))["updatedAtMs"], age * 1000)
+                # before its first prompt: no other chat in its place
+                self.assertIsNone(adapter.get_preview(fresh, "", ["20"], False, 0))
+                self.assertEqual(adapter.get_status(fresh, "", "", tree)[3], 0)
+
 
 class TestCommandCodeAdapter(unittest.TestCase):
     def test_session_file_is_chosen_over_its_checkpoints_sibling(self):

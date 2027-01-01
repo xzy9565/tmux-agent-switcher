@@ -324,6 +324,7 @@ def handle_notify(
         "antigravity": ("AGY", "🟣"),
         "opencode": ("OpenCode", "🟢"),
         "cursor": ("Cursor", "⚡"),
+        "grok": ("Grok", "⚡"),
     }
     canon_name, badge = badge_map.get(agent_name.lower(), (agent_name, "🤖"))
 
