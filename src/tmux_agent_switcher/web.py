@@ -542,7 +542,17 @@ WEB_JS = r"""
 const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], root = location.pathname.match(/^\/[^/]+\//)[0];
 const [top_, rows, pane, foot, form, box, find, down, live, puller] = ['.top', '#rows', '#pane', 'footer', 'form', 'textarea', '#find', '#down', '#live', '#pull'].map($);
 const views = {}, here = () => location.pathname.slice(root.length), view = path => views[path ?? here()] ??= {};
-const bottom = () => scrollTo(0, 1e9), atEnd = () => innerHeight + scrollY > document.body.scrollHeight - 80;
+// What shows of the page. On iOS 27 a page goes past its end while the keyboard is up, by as much as Safari's bar is high: that stayed blank under the
+// box. From there Safari tells only what is left of the page, so that is no news, and the page comes back. No keyboard is as low as that bar
+let free = 0; box.onblur = () => { free = 0 };
+const shows = () => free || innerHeight, left = () => document.body.scrollHeight - scrollY;
+const bottom = () => scrollTo(0, document.body.scrollHeight - shows()), atEnd = () => left() < shows() + 80;
+if (CSS.supports('-webkit-touch-callout', 'none')) visualViewport.addEventListener('resize', () => { // Safari on iOS, where scrollY is what shows
+  const h = visualViewport.height, less = free - h;
+  if (document.activeElement != box || Math.abs(less) < 2 || less > 0 && less < 120 && left() < h + 2) return;
+  free = h; if (down.hidden) bottom();
+});
+document.addEventListener('scrollend', () => { if (left() < free - 1) bottom() });
 const last = () => all('#pane .turn:not(:has(>.fit))').pop()?.was, question = () => $('#menu')?.dataset.ask, offers = () => question() + ' ' + !!$('#quick').offsetHeight, note = text => { $('#note').textContent = text };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let shown = here(), newAt = 0, beats = 0, misses = 0, lastY = 0, okAt = Date.now();
@@ -651,7 +661,7 @@ const filter = () => {
 
 const store = (key, text) => text ? localStorage[key] = text : delete localStorage[key];
 const keep = (text, path = shown) => { store(path, text); if (path == shown && box.value != text) box.value = text };
-box.oninput = () => { store(shown, box.value); store('tried ' + shown) }; // what you write anew is a new message, even if it reads the same
+box.oninput = () => { store(shown, box.value); store('tried ' + shown); if (free && down.hidden) bottom() }; // what you write anew is a new message, even if it reads the same
 // A text on its way is stored apart, with its number: in the box, too, it would go out twice. Puts back what did not make it
 const unsent = path => {
   const [text, id] = JSON.parse(localStorage['sending ' + path] ?? '[]'), since = localStorage[path]; if (!text) return false;
