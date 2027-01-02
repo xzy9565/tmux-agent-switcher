@@ -22,7 +22,7 @@ from .adapters.codex import codex_db, CODEX_ROOTS
 from .adapters.claude import CLAUDE_PROJECTS
 from .notifications.gateway import handle_notify, handle_clear
 from .notifications.context import resolve_notification_context
-from .web import serve_web
+from .web import serve_web, tmux_text, web_menu
 
 
 def index_shared_state() -> Dict[str, Any]:
@@ -128,6 +128,10 @@ def pane_rows(only: Optional[str] = None) -> List[Dict[str, Any]]:
             status, rank = running, 1
         elif running and now - mtime < 1800:
             status, rank = "⚡ run", 1
+
+        # Nobody has to answer Claude about a risky rm: that question refuses itself after 2 minutes, and Claude goes on (38 of 38 times)
+        if rank == 0 and web_menu(tmux_text("capture-pane", "-p", "-t", pane.tmux_id)).get("hurries"):
+            status, rank, running = "⚡ run", 1, True
 
         if is_monitor:
             rank, age_str = 3, "LIVE"

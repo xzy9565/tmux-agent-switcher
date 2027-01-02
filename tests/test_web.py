@@ -301,10 +301,10 @@ class TestList(unittest.TestCase):
 
         def tmux(*args, stdin=""):
             calls.append(args)
-            screens = {"%1": QUESTION, "%2": "❯ \n  ? for shortcuts", "%3": AGY_TRUST}
+            screens = {"%1": QUESTION, "%2": "❯ \n  ? for shortcuts", "%3": AGY_TRUST, "%4": SOON}  # the last refuses itself
             return "".join(f"{args[i + 2]}\n" if arg == "display-message" else screens[args[i + 5]] for i, arg in enumerate(args) if arg in ("display-message", "capture-pane"))
         with patch.object(web, "tmux_text", tmux):
-            menus = web.open_menus(["%1", "%2", "%3"])
+            menus = web.open_menus(["%1", "%2", "%3", "%4"])
             self.assertEqual({pane: menu["at"][1] for pane, menu in menus.items()}, {"%1": "PostgreSQL", "%3": "Yes, I trust this folder"})
             self.assertEqual((len(calls), web.open_menus([])), (1, {}))
 
@@ -487,6 +487,10 @@ class TestServer(unittest.TestCase):
         self.assertIn(' data-asks="the service use?">', page)
         self.assertIn('<header id="head" class="input"', page)
         self.assertIn('<h2 id="g0">Unread · 1</h2>', self.ask("s3cret/")[1])
+        self.screen = SOON  # Claude goes on without you, but you may answer
+        page = self.ask("s3cret/p/7-9")[1]
+        self.assertIn('<header id="head" class="run"', page)
+        self.assertIn('<button data-pick="1"', page)
 
     def test_an_unsent_message_is_put_aside_to_answer(self):
         mock, self.screen = web.tmux_text, held(PERMISSION)
@@ -731,6 +735,15 @@ class TestSecretAndRows(unittest.TestCase):
              patch.object(cli, "resolve_adapter", return_value=adapter), patch.object(cli, "handle_clear") as clear:
             self.assertTrue(cli.pane_rows()[0]["stale_alert"])
             clear.assert_not_called()
+
+    def test_a_question_that_refuses_itself_does_not_need_you(self):
+        adapter, screens = MagicMock(), {"%1": SOON, "%2": held(SOON), "%3": PERMISSION, "%4": held(PERMISSION)}
+        adapter.name = "claude"
+        adapter.get_status.return_value = ("🟠 Claude", "", 0, 1000.0, "t", False)
+        with patch.object(cli, "list_all_panes", return_value=[PaneContext(f"m:1.{i[1]}", "1", "claude", "t", tmux_id=i) for i in screens]), \
+             patch.object(cli, "ProcessTree"), patch.object(cli, "index_shared_state", return_value={"now": 1001.0}), \
+             patch.object(cli, "resolve_adapter", return_value=adapter), patch.object(cli, "tmux_text", lambda *args: screens[args[-1]]):
+            self.assertEqual({r["pane"].tmux_id: r["status"] for r in cli.pane_rows()}, {"%1": "⚡ run", "%2": "⚡ run", "%3": "🔔 input", "%4": "🔔 input"})
 
 
 if __name__ == "__main__":

@@ -179,7 +179,7 @@ def read_menu(pane_id: str) -> Dict[str, Any]:
 
 
 def open_menus(panes: List[str]) -> Dict[str, Dict[str, Any]]:
-    """The menus these panes show, read in one tmux call: the screen says best who waits for an answer."""
+    """The menus these panes wait with, read in one tmux call: the screen says best who needs an answer. One that counts down does not."""
     mark, menus = f"=== {os.urandom(4).hex()} ", {}
     while panes:
         calls = [arg for pane in panes for arg in ("display-message", "-p", mark + pane[1:], ";", "capture-pane", "-p", "-S", "-60", "-t", pane, ";")]
@@ -187,7 +187,7 @@ def open_menus(panes: List[str]) -> Dict[str, Dict[str, Any]]:
         for pane, screen in zip(panes, screens):
             menus[pane] = web_menu(screen.partition("\n")[2])
         panes = panes[len(screens):] if screens else []  # tmux stops at a pane that closed meanwhile: go on after it
-    return {pane: menu for pane, menu in menus.items() if menu}
+    return {pane: menu for pane, menu in menus.items() if menu and not menu["hurries"]}
 
 
 def step(pane_id: str, key: str, menu: Dict[str, Any]) -> Dict[str, Any]:
@@ -454,7 +454,7 @@ def web_pane(row: Dict[str, Any], dialogue: str, start: int, waiting: List[str],
     before, said = web_said(dialogue) if row["agent"] else (dialogue, [])
     if not 0 <= start < len(said):
         start = max(0, len(said) - WEB_TURNS)
-    state, (kind, quote) = "input" if menu else row["status"].split()[-1], web_words(dialogue)
+    state, (kind, quote) = "input" if menu and not menu["hurries"] else row["status"].split()[-1], web_words(dialogue)
     quote = menu["ask"].rpartition("\n")[2] if menu else quote if kind == "asks" else ""
     asks = f' data-asks="{html.escape(quote)}"' if quote else ""
     facts = [WEB_STATES[state] if row["agent"] or state != "idle" else "", web_age(row["age"]), row["harness"], row["pane"].pane_id.rpartition(":")[2]]
