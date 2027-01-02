@@ -3719,7 +3719,7 @@ Object.assign(view(), {html: (shown ? pane : rows).innerHTML, tag: document.body
 for (const e of [...rows.children, ...pane.children]) e.was = e.outerHTML;
 draw(); if (shown) load(0, '');
 """.replace("MORE", str(WEB_MORE))
-WEB_PAGE = f"{zlib.crc32((WEB_CSS + WEB_JS).encode()):x}"  # tells a page of another version, see WEB_JS
+WEB_PAGE = f"{zlib.crc32((WEB_CSS + WEB_JS + str(WEB_REPLIES)).encode()):x}"  # tells a page of another version, see WEB_JS
 
 def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Callable[[Dict[str, Any]], str]) -> None:
     """Serve the phone view on loopback until killed. rows gives the CLI's own list, or one pane of it, dialogue a row's messages."""
