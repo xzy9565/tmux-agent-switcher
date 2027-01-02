@@ -113,13 +113,20 @@ MENU_HIDES = re.compile(r"\+\d+ more option|^\s*[↑↓] (?:\d+ more$|\d+\. )", 
 MENU_COUNTS = re.compile(r"^\s*[↑↓+] ?\d+ more\b")
 MENU_RULE = re.compile(r"─{20,}")  # at the very edge: a command to approve may hold such a line, too, but indented, and must show whole
 MENU_COUNTDOWN = re.compile(r" ?⚠ Claude Code will automatically block this request in [\d:]+, to avoid holding up an unattended session")  # until a key is pressed
+# While an unsent message stands in the input box under it, and for a moment (1) after, Claude holds a question: no key gets to it (since 2.1.339).
+# One that more than that box follows has scrolled away
+MENU_HELD = re.compile(r"\n +(?:Send\s+or\s+clear\s+your\s+message\s+to\s+answer\s+·\s+ctrl\+s\s+to\s+stash|(You\s+can\s+answer\s+in\s+a\s+moment))\s*"
+                       r"\n─{20,}(?!(?s:(?:.*\n─{20}){2}))")
 MENU_TYPES = re.compile(r"(?:\[.\] )?(?:Type something|Tell Claude what to change)")  # not an answer: the text sent next goes there
 
 
 def web_menu(screen: str) -> Dict[str, Any]:
     """The menu an agent waits with, read off its screen: what it asks (and an id for that), its options as [number, name, details,
-    whether those go on with a name too long for the pane], the highlighted one, and whether the pane is too low to show them all.
-    {} if there is none."""
+    whether those go on with a name too long for the pane], the highlighted one (none while it is held), and whether the pane is too
+    low to show them all. {} if there is none."""
+    held = MENU_HELD.search(screen)
+    if held:  # drawn without a highlight, and above an input box: read it as if its last option had one
+        screen = re.sub(r"(?s)(.*\n *)  (\d+\. )", r"\1❯ \2", screen[:held.start()], count=1) + "\n esc to cancel"
     lines = [line.rstrip() for line in screen.rstrip().split("\n")]
     hint = next((i for i in range(len(lines) - 1, max(len(lines) - 6, 0), -1) if MENU_HINT.search(lines[i])), 0)
     at = next((i for i in range(hint - 1, max(hint - 30, -1), -1) if re.match(r"\s*[❯>›] +\S", lines[i])), -1)
@@ -159,14 +166,16 @@ def web_menu(screen: str) -> Dict[str, Any]:
     ask = "\n".join(re.sub(r"^\s*│ ?|[─╌]{20,}", "", line) for line in lines[rule + 1:first])
     said = " ".join(re.sub(r"[✔✓☒☐]", "", ask).split())
     bare = MENU_COUNTDOWN.sub("", said)
-    return {"ask": re.sub(r"\n{3,}", "\n\n", textwrap.dedent(ask).strip()), "options": options, "at": marked,
+    return {"ask": re.sub(r"\n{3,}", "\n\n", textwrap.dedent(ask).strip()), "options": options, "at": [] if held else marked, "draft": bool(held) and not held[1],
             "id": f"{hash(bare):x}", "hurries": bare != said,  # an id that stays the same while boxes get ticked and time runs out
             "more": len(options) < 2 or options[0][0] > 1 or bool(MENU_HIDES.search("\n".join(lines[top:]))),
             "submit": (re.findall(r"(?i)enter (submit all)", lines[hint]) or [""])[0]}
 
 
 def read_menu(pane_id: str) -> Dict[str, Any]:
-    return web_menu(tmux_text("capture-pane", "-p", "-S", "-60", "-t", pane_id))
+    """The menu that takes the keys typed now. While one is held, they go to the input box."""
+    menu = web_menu(tmux_text("capture-pane", "-p", "-S", "-60", "-t", pane_id))
+    return menu if menu.get("at") else {}
 
 
 def open_menus(panes: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -424,15 +433,17 @@ def web_list(rows: List[Dict[str, Any]], words: Callable[[Dict[str, Any]], Tuple
 
 
 def web_options(menu: Dict[str, Any]) -> str:
-    """An agent's menu as buttons."""
+    """An agent's menu as buttons, which are off while it is held."""
     out = f'<p class="ask">{html.escape(menu["ask"])}</p>'
     for number, name, details, goes_on in menu["options"]:
         label = re.sub(r"^\[(.)\] ", lambda m: "☐ " if m[1] == " " else "☑ ", f"{name} {details}" if goes_on else name)
-        out += (f'<button data-pick="{number}" data-name="{html.escape(name)}">{f"<i>{number}</i>" if number < 99 else ""}{html.escape(label)}'
+        out += (f'<button{"" if menu["at"] else " disabled"} data-pick="{number}" data-name="{html.escape(name)}">{f"<i>{number}</i>" if number < 99 else ""}{html.escape(label)}'
                 + (f"<small>{html.escape(details)}</small>" if details and not goes_on else "") + "</button>")
-    if menu["more"]:
+    if menu["draft"]:
+        out += '<button data-aside="1" class="plain">Put your unsent message aside to answer</button>'
+    elif menu["at"] and menu["more"]:
         out += '<button data-walk="1" class="plain">Show all options</button>'
-    if menu["submit"]:
+    if menu["at"] and menu["submit"]:
         out += f'<button data-pick="0" data-name="{menu["submit"]}">{menu["submit"]}</button>'
     return f'<section id="menu" data-ask="{menu["id"]}">{out}</section>'
 
@@ -519,7 +530,7 @@ th,td{border:1px solid #34364d;padding:5px 9px;text-align:left;vertical-align:to
 #menu{margin:18px 12px;padding:14px;background:var(--up);border:1px solid #4c4f72;border-radius:16px}
 .ask{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}#menu button{display:block;width:100%;text-align:left;margin-top:8px;position:relative}
 #menu button:has(i){padding-left:38px}#menu i{position:absolute;left:16px;font-style:normal;color:#a5b4fc}
-#menu small{display:block;font-size:13px;line-height:1.4}#menu .plain{background:none;color:#93c5fd;text-align:center}#menu.sent{opacity:.5;pointer-events:none}
+#menu small{display:block;font-size:13px;line-height:1.4}#menu .plain{background:none;color:#93c5fd;text-align:center}#menu :disabled{opacity:.5}#menu.sent{opacity:.5;pointer-events:none}
 #before,#screen{container-type:inline-size}.turn:has(>.fit),#screen{margin-inline:4px}
 .fit{font:min(12px,calc((100cqw - 8px)/var(--columns)/.603))/1.15 Menlo,monospace;padding:8px 4px}.fit span{padding-block:.05em}#screen{margin-block:18px}#screen button{margin-left:8px}
 footer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
@@ -553,7 +564,7 @@ if (CSS.supports('-webkit-touch-callout', 'none')) visualViewport.addEventListen
   free = h; if (down.hidden) bottom();
 });
 document.addEventListener('scrollend', () => { if (left() < free - 1) bottom() });
-const last = () => all('#pane .turn:not(:has(>.fit))').pop()?.was, question = () => $('#menu')?.dataset.ask, offers = () => question() + ' ' + !!$('#quick').offsetHeight, note = text => { $('#note').textContent = text };
+const last = () => all('#pane .turn:not(:has(>.fit))').pop()?.was, question = () => $('#menu')?.dataset.ask, offers = () => [question(), !!$('[data-pick]:enabled'), !!$('#quick').offsetHeight].join(), note = text => { $('#note').textContent = text };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let shown = here(), newAt = 0, beats = 0, misses = 0, lastY = 0, okAt = Date.now();
 
@@ -584,7 +595,7 @@ function draw() {
   swap(pane, v.html); badge();
   const head = $('#head'), now = $('#menu'), moved = last() != was; v.from = +head.dataset.from; v.total = +head.dataset.total;
   foot.className = head.className + (now ? ' menu' : ''); form.hidden = $('#quick').hidden = !('types' in head.dataset);
-  box.placeholder = now ? 'Or type an answer' : 'Message'; document.title = $('h1').firstChild.textContent;
+  box.placeholder = $('[data-pick]:enabled') ? 'Or type an answer' : 'Message'; document.title = $('h1').firstChild.textContent;
   if (offers() != offered) newAt = Date.now(); // buttons came up, maybe under a finger on its way elsewhere
   if (v.land || moved && (end || v.fresh)) land(); else if (end) bottom();
   if ((moved || now && question() != asked) && !v.land && !atEnd()) down.classList.add('new');
@@ -708,9 +719,9 @@ document.addEventListener('click', e => {
   else if (t.id == 'add') $('#file').value = '', $('#file').click();
   else if (d.all) rows.classList.toggle('all');
   else if (d.key) load({key: d.key});
-  else if (d.pick || d.walk) {
+  else if (d.pick || d.walk || d.aside) {
     if (/^(\[.\] )?(Type|Tell|Write)/.test(d.name)) box.focus();
-    $('#menu').classList.add('sent'); load(d.walk ? {walk: 1} : {pick: d.pick, name: d.name, ask: question()}).then(() => $('#menu')?.classList.remove('sent'));
+    $('#menu').classList.add('sent'); load(d.walk ? {walk: 1} : d.aside ? {aside: 1} : {pick: d.pick, name: d.name, ask: question()}).then(() => $('#menu')?.classList.remove('sent'));
   }
 });
 // Pulling the list down asks the Mac at once. News would come by itself within 3 s, but the hand that asks wants an answer
@@ -916,6 +927,14 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
                 tmux_text("send-keys", "-t", at, form["key"])
             elif "walk" in form:
                 walked[at] = read_menu(at).get("id", ""), all_options(at)
+                return ""
+            elif "aside" in form:
+                if web_menu(screen).get("draft"):  # a second tap would bring it back
+                    tmux_text("send-keys", "-t", at, "C-s")
+                    for _ in range(40):  # the menu takes keys 0.7 s later
+                        time.sleep(0.1)
+                        if read_menu(at):
+                            break
                 return ""
             elif form.get("pick", "").isdigit():
                 walked.pop(at, None)

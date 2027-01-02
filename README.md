@@ -215,7 +215,8 @@ right there.
 A message goes only to an agent that is in the foreground of its pane, never to a shell, and Enter is pressed only once the text
 shows in the agent's input box, so a message can't answer a menu like "Do you trust this folder?" by accident. A tapped option is
 taken only while that very question is on the pane's screen. A draft you left in the input box on the desktop is sent along with
-your message. Opening a pane on the phone clears its yellow border, as going there does. Menus are read off the screen, tested
+your message. While there is one, Claude Code holds its questions: a button puts the draft aside, as Ctrl+S does on the desktop, where
+Ctrl+S brings it back. Opening a pane on the phone clears its yellow border, as going there does. Menus are read off the screen, tested
 with Claude Code and AGY; for any other, `>_` shows the terminal with ↑ ↓ ⏎ Esc. The terminal and monitors like `mactop` show in their
 own colours, scaled to the phone's width: spread two fingers or turn the phone to read the small print.
 

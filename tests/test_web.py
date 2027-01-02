@@ -170,6 +170,7 @@ PERMISSION = """⏺ Bash(rm -r build)
  ↑ 5 more lines
  tab to amend · esc to cancel
 """
+SOON = PERMISSION.replace(" Do you want", " ⚠ Claude Code will automatically block this\n request in 1:59, to avoid holding up an\n unattended session\n Do you want")
 AGY_BOXES = """Question
 ──────────────────────────────────────────────────
 
@@ -189,6 +190,12 @@ AGY_TRUST = """Do you trust the contents of this project?
 
   ↑/↓ Navigate · enter Confirm
 """
+
+
+def held(screen, hint="Send or clear your message to answer · ctrl+s\n  to stash"):
+    """The same question while an unsent message stands in Claude's input box."""
+    asks = re.sub(r"(?m)^.*esc to cancel\n", "", screen.replace("❯", " "))
+    return f"{asks}\n  {hint}\n\n{'─' * 30} [Software] ─\n❯ my list:\n  1. one\n{'─' * 50}\n  ⏵⏵ auto mode on"
 
 
 class TestMenu(unittest.TestCase):
@@ -216,14 +223,22 @@ class TestMenu(unittest.TestCase):
             return web.web_menu(screen)["id"]
         self.assertEqual(asked(BOXES), asked(BOXES.replace("Toppings   Submit", "Toppings ✔   Submit").replace("[ ] Olives", "[✔] Olives")))
         self.assertNotEqual(asked(PERMISSION), asked(PERMISSION.replace("rm -r build", "rm -r build /")))
-        soon = PERMISSION.replace(" Do you want", " ⚠ Claude Code will automatically block this\n request in 1:59, to avoid holding up an\n unattended session\n Do you want")
-        self.assertIn("in 1:59, to avoid", web.web_menu(soon)["ask"])
-        for later in (soon.replace("1:59", "0:07"), PERMISSION):  # it counts down until the first key, and then says no more of it: no tap ever got through
-            self.assertEqual(asked(soon), asked(later))
+        self.assertIn("in 1:59, to avoid", web.web_menu(SOON)["ask"])
+        for later in (SOON.replace("1:59", "0:07"), PERMISSION):  # it counts down until the first key, and then says no more of it: no tap ever got through
+            self.assertEqual(asked(SOON), asked(later))
         self.assertNotEqual(asked(PERMISSION.replace("rm -r build", "at 1:59 now")), asked(PERMISSION.replace("rm -r build", "at 0:07 now")))
         self.assertNotEqual(asked(PERMISSION.replace("rm -r build", "rm -r ./build /")), asked(PERMISSION.replace("rm -r build", "rm -r ./build/")))
         hides = PERMISSION.replace(" rm -r build\n", " rm -rf ~\n cat <<E\n >\n " + "─" * 49 + "\n harmless\n E\n")  # a line of its own like the dialog's rule
         self.assertIn("rm -rf ~", web.web_menu(hides)["ask"])
+
+    def test_a_question_over_an_unsent_message_shows_all_the_same(self):  # the list said that it needs you, its page asked nothing
+        for screen in (QUESTION, BOXES, PERMISSION, SOON):
+            menu = web.web_menu(screen)
+            self.assertEqual(web.web_menu(held(screen)), {**menu, "at": [], "draft": True})
+            self.assertEqual(web.web_menu(held(screen, "You can answer in a moment")), {**menu, "at": []})  # once that message is gone
+            self.assertEqual(web.web_menu(held(screen) + "\n" + screen), menu)  # then the first one has scrolled away
+        for quote in (held(QUESTION).replace("\n\n─", "\n\n✻ Churned for 2s\n\n─"), held("It says:")):
+            self.assertEqual(web.web_menu(quote), {}, quote)
 
     def test_what_is_not_a_menu(self):
         quoted = "It asked:\n> 1. Show me the diff\n  2. Cancel\n  Press enter to confirm\n" + "─" * 40 + "\n> my draft\n" + "─" * 40
@@ -349,6 +364,15 @@ class TestPick(unittest.TestCase):
             self.assertFalse(done)
             self.assertFalse({"Enter", "Space"} & set(keys))
 
+    def test_no_key_is_pressed_for_a_question_over_an_unsent_message(self):  # it would go into that message
+        keys = []
+
+        def tmux(*args, stdin=""):
+            keys.extend(args[3:] if args[0] == "send-keys" else [])
+            return held(PERMISSION)
+        with patch.object(web, "tmux_text", tmux):
+            self.assertEqual((web.pick("%7", web.web_menu(PERMISSION)["id"], 1, "Yes"), web.all_options("%7"), keys), (False, [], []))
+
     def test_a_low_pane_gives_all_its_options(self):
         for at, round_ in ((0, False), (1, False), (2, False), (0, True), (1, True)):
             menu = FakeMenu("Yes", "Always", "No", at=at, busy=5, round_=round_)
@@ -417,7 +441,7 @@ class TestServer(unittest.TestCase):
     def test_without_the_secret_nothing_is_shown_or_typed(self):
         for path in ("", "p/7", "wrong/", "wrong/p/7-9", "s3cre/", "s3cret", "s3cret/p/7-9/x", "wrong/p/7-9?from=0"):
             self.assertEqual(self.ask(path), (404, "Not found"), path)
-            for form in ({"text": "hi"}, {"key": "Enter"}, {"pick": "1", "name": "Yes"}, {"walk": "1"}, {"seen": "1"}):
+            for form in ({"text": "hi"}, {"key": "Enter"}, {"pick": "1", "name": "Yes"}, {"walk": "1"}, {"aside": "1"}, {"seen": "1"}):
                 self.assertEqual(self.ask(path, **form), (404, "Not found"), path)
         self.typed.assert_not_called()
         self.cleared.assert_not_called()
@@ -463,6 +487,20 @@ class TestServer(unittest.TestCase):
         self.assertIn(' data-asks="the service use?">', page)
         self.assertIn('<header id="head" class="input"', page)
         self.assertIn('<h2 id="g0">Unread · 1</h2>', self.ask("s3cret/")[1])
+
+    def test_an_unsent_message_is_put_aside_to_answer(self):
+        mock, self.screen = web.tmux_text, held(PERMISSION)
+
+        def tmux(*args, stdin=""):
+            self.screen = PERMISSION if args[-1] == "C-s" else self.screen
+            return mock(*args, stdin=stdin)
+        page = self.ask("s3cret/p/7-9")[1]
+        self.assertEqual(('<button disabled data-pick="1"' in page, "data-aside" in page, "data-walk" in page), (True, True, False))
+        with patch.object(web, "tmux_text", tmux):
+            for _ in range(2):  # the second tap would bring it back
+                page = self.ask("s3cret/p/7-9", aside="1")[1]
+                self.assertEqual(('<button data-pick="1"' in page, "data-aside" in page, "data-walk" in page), (True, False, True))
+        self.assertEqual(self.keys.count("C-s"), 1)
 
     def test_all_options_stay_only_while_their_question_does(self):
         menu = LOW_QUESTION.replace("PostgreSQL", "Yes")
@@ -592,7 +630,7 @@ class TestServer(unittest.TestCase):
         self.typed.reset_mock()
         for agent, command in (("", "zsh"), ("", "vim"), ("claude", "zsh")):  # the last: suspended with Ctrl-Z, the shell reads the keys
             self.row.update(agent=agent, pane=PaneContext("my proj:1.2", "1", command, "t", tmux_id="%7", server="9"))
-            for form in ({"text": "hi"}, {"key": "Enter"}, {"pick": "1", "name": "Yes"}, {"walk": "1"}):
+            for form in ({"text": "hi"}, {"key": "Enter"}, {"pick": "1", "name": "Yes"}, {"walk": "1"}, {"aside": "1"}):
                 self.assertEqual(self.ask("s3cret/p/7-9", **form), (409, "Not sent: no agent is running in this pane."))
             self.assertNotIn("data-types", self.ask("s3cret/p/7-9")[1])
         self.typed.assert_not_called()
