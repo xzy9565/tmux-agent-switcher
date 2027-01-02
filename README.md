@@ -194,7 +194,8 @@ and quotes what an agent asks. Below, the one you talked with last comes first; 
 count. A ring turns beside those at work. The list keeps itself up to date within about 3 seconds, and pulling it down asks at once.
 A pane opens at its newest reply, or at your message right before it, with a message box, and an agent's menu becomes numbered
 buttons to tap. Your phone's own keyboard does the voice input, and ＋ adds pictures to a message: screenshots, or photos you take
-right there. In a window at least 1000 pixels wide, like that of an iPad on its side, the list stays beside the open pane.
+right there. In a window at least 1000 pixels wide, like that of an iPad on its side, the list stays beside the open pane. On a real keyboard Enter
+sends, and Shift+Enter is a new line.
 
 1. Start it with tmux: `set -g @agent-switcher-web 'on'`, then reload `~/.tmux.conf`. It listens on `127.0.0.1:8732` only.
    After an update of the plugin, `pkill -f 'tmux-agent-switcher serve'` and reload once more.

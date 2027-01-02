@@ -3666,6 +3666,13 @@ async function send(text, more) {
   if (sent) store('sending ' + path), store('tried ' + path), load(0, ''); else b.remove(), unsent(path), load(0, path); // the list you go back to has it on top
 }
 form.onsubmit = e => { e.preventDefault(); send(box.value) };
+// On a real keyboard Enter sends, as in the agents themselves, and you type on; Shift+Enter is a new line. Return on the glass stays one: that
+// keyboard sends the same codes, but takes half of the page. The Enter that ends a word in Pinyin has another code.
+// shortcut: one that floats over the page takes nothing of it, and counts as a real one; ask for a modifier if that ever bites
+box.onkeydown = e => {
+  if (e.keyCode != 13 || e.isComposing || e.shiftKey || e.altKey || Math.max(free, visualViewport.height) < document.documentElement.clientHeight - 150) return;
+  e.preventDefault(); $('textarea+button').click(); box.focus();
+};
 // A picture goes to the Mac once it is chosen, and the message, which waits for it, names it by its path there. It goes as a JPEG of up to
 // 4 megapixels: quick to send, never a HEIC, which not every agent reads, and without the place where it was taken
 const adding = () => { const on = !!view().adds; $('#add').textContent = on ? '…' : '＋'; for (const b of all('form button')) b.disabled = on };
