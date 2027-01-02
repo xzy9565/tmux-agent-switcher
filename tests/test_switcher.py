@@ -79,7 +79,7 @@ class TestProcessListing(unittest.TestCase):
                 with patch("tmux_agent_switcher.core.tmux.ask_kernel", **({"return_value": answer} if answer is not None else {"wraps": ask_kernel})), patch("subprocess.run", wraps=subprocess.run) as run:
                     for _ in range(100):
                         tree = ProcessTree([me])
-                        if len(tree.tree[str(child.pid)]) == 1:
+                        if [command for _, command in tree.tree[str(child.pid)]] == ["sleep 30"]:  # for a moment it is still a copy of sh
                             break
                         time.sleep(0.05)
                 pid, command = tree.tree[str(child.pid)][0]
