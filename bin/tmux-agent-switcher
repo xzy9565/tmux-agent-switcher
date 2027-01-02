@@ -3454,7 +3454,7 @@ def web_pane(row: Dict[str, Any], dialogue: str, start: int, waiting: List[str],
         out += f'<section id="screen">{screen}{keys}</section>'
     return out
 
-WEB_CSS = """:root{color-scheme:dark;overflow-anchor:none;--bg:#16161e;--up:#1f2030;--line:#2a2b3d;--dim:#9499b3;--you:#4c1d95}
+WEB_CSS = """:root{color-scheme:dark;overflow-anchor:none;--bg:#16161e;--up:#1f2030;--line:#2a2b3d;--dim:#9499b3;--you:#4c1d95;--side:16px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:#e2e8f0;font:16px/1.55 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%;
 min-height:100dvh;display:flex;flex-direction:column;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}main{flex:1}a{color:#93c5fd;text-decoration:none}small{font-weight:400;color:var(--dim)}
@@ -3483,7 +3483,7 @@ vertical-align:5px;background:#dc2626;border-radius:9px;padding:2px 6px;margin-l
 h1{flex:1;min-width:0;margin:0;font-size:16px;line-height:1.35;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 h1 small{display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis}.input h1 small{color:#fca5a5}.run h1 small{color:#86efac}
 #eye{font:600 13px/1 ui-monospace,Menlo,monospace;padding:0 10px;min-width:44px;height:44px}#eye.on{background:#6d28d9}
-.turn{margin:18px 16px;overflow-wrap:anywhere;scroll-margin-top:calc(76px + env(safe-area-inset-top))}
+.turn{margin:18px var(--side);overflow-wrap:anywhere;scroll-margin-top:calc(76px + env(safe-area-inset-top))}
 .you{background:var(--you);width:fit-content;max-width:84%;margin-left:auto;padding:9px 14px;border-radius:16px}.waits{opacity:.65;white-space:pre-line}.peer{background:var(--up);color:var(--dim)}
 .turn:not(.you)+.turn:not(.you){border-top:1px solid var(--line);padding-top:18px}
 .folds:not(.open){max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,#0003);mask-image:linear-gradient(#000 55%,#0003)}
@@ -3497,14 +3497,14 @@ code{font-size:.86em;background:var(--line);border-radius:5px;padding:.12em .35e
 .table{overflow-x:auto}table{border-collapse:collapse;font-size:14px;line-height:1.4}th{background:var(--up)}
 th,td{border:1px solid #34364d;padding:5px 9px;text-align:left;vertical-align:top;min-width:4.5em;max-width:16em;overflow-wrap:break-word}
 #older{text-align:center;font-size:14px;margin:12px 0 0}#older a{display:block;padding:8px}
-#busy{margin:18px 16px;color:#86efac;font-size:14px;animation:busy 1.6s ease-in-out infinite alternate}@keyframes busy{to{opacity:.35}}
-#menu{margin:18px 12px;padding:14px;background:var(--up);border:1px solid #4c4f72;border-radius:16px}
+#busy{margin:18px var(--side);color:#86efac;font-size:14px;animation:busy 1.6s ease-in-out infinite alternate}@keyframes busy{to{opacity:.35}}
+#menu{margin:18px calc(var(--side) - 4px);padding:14px;background:var(--up);border:1px solid #4c4f72;border-radius:16px}
 .ask{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}#menu button{display:block;width:100%;text-align:left;margin-top:8px;position:relative}
 #menu button:has(i){padding-left:38px}#menu i{position:absolute;left:16px;font-style:normal;color:#a5b4fc}
 #menu small{display:block;font-size:13px;line-height:1.4}#menu .plain{background:none;color:#93c5fd;text-align:center}#menu :disabled{opacity:.5}#menu.sent{opacity:.5;pointer-events:none}
 #before,#screen{container-type:inline-size}.turn:has(>.fit),#screen{margin-inline:4px}
 .fit{font:min(12px,calc((100cqw - 8px)/var(--columns)/.603))/1.15 Menlo,monospace;padding:8px 4px}.fit span{padding-block:.05em}#screen{margin-block:18px}#screen button{margin-left:8px}
-footer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
+footer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:8px calc(var(--side) - 4px) calc(8px + env(safe-area-inset-bottom))}
 #note{margin:0 4px 8px;font-size:14px;color:#fca5a5}#note:empty{display:none}
 #down{position:absolute;right:14px;bottom:calc(100% + 12px);min-width:44px;max-width:calc(100% - 28px);max-height:66px;overflow:hidden;padding:9px 14px;
 border-radius:22px;border:1px solid #4c4f72;background:var(--up);text-align:left;line-height:1.5}
@@ -3514,6 +3514,10 @@ font-size:14px;border-radius:14px;background:#7f1d1d}
 footer.run #quick,footer.menu #quick,main:has(.waits)+footer #quick,footer:has(textarea:focus,:disabled) #quick,footer:has(textarea:not(:placeholder-shown)) #quick{display:none}
 form{display:flex;align-items:end;gap:8px}textarea{flex:1;min-width:0;padding:9px 14px;border-radius:22px;resize:none;field-sizing:content;max-height:36dvh}
 form button{width:44px;height:44px;padding:0;border-radius:22px;background:#6d28d9;font-size:20px}#add{background:var(--line)}textarea:placeholder-shown+button,textarea+:disabled{opacity:.4}
+@media(min-width:1000px){:root{--side:max(16px,50% - 380px)}body{padding-left:calc(340px + env(safe-area-inset-left))}aside[hidden]{display:block!important}
+aside{position:fixed;top:0;bottom:0;left:env(safe-area-inset-left);width:340px;padding-bottom:env(safe-area-inset-bottom);overflow-y:auto;overscroll-behavior:contain;border-right:1px solid var(--line)}
+.row.here{background:var(--up)}.back{display:none}#head{padding-left:16px}
+#pane:empty{display:grid!important;height:90dvh;place-content:center;color:var(--dim)}#pane:empty::before{content:"Pick a pane"}}
 @media(prefers-reduced-motion:reduce){*,::before{animation-duration:4s!important}}"""
 
 # One page for both views: the list keeps its place while a pane is open, and what was shown once shows again at once.
@@ -3521,7 +3525,8 @@ form button{width:44px;height:44px;padding:0;border-radius:22px;background:#6d28
 # newer version than the page, which may stay open for days. ask() then reloads it. What you write for a pane stays in storage until the Mac has it, so it is back afterwards.
 WEB_JS = r"""
 const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)], root = location.pathname.match(/^\/[^/]+\//)[0];
-const [top_, rows, pane, foot, form, box, find, down, live, puller] = ['.top', '#rows', '#pane', 'footer', 'form', 'textarea', '#find', '#down', '#live', '#pull'].map($);
+const [side, rows, pane, foot, form, box, find, down, live, puller] = ['aside', '#rows', '#pane', 'footer', 'form', 'textarea', '#find', '#down', '#live', '#pull'].map($);
+const wide = matchMedia('(min-width:1000px)'); // an iPad on its side, a laptop: the list stays beside the pane and scrolls by itself
 const views = {}, here = () => location.pathname.slice(root.length), view = path => views[path ?? here()] ??= {};
 // What shows of the page. On iOS 27 a page goes past its end while the keyboard is up, by as much as Safari's bar is high: that stayed blank under the
 // box. From there Safari tells only what is left of the page, so that is no news, and the page comes back. No keyboard is as low as that bar
@@ -3548,9 +3553,9 @@ function patch(into, html) {
 }
 // And what you are looking at stays where it is, whatever comes or goes above it. Only the top of the list shows what is new there
 function swap(into, html) {
-  const seen = [...into.children].map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.bottom > 90 && r.top < innerHeight);
+  const own = into == rows && wide.matches, seen = [...into.children].map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.bottom > 90 && r.top < innerHeight);
   patch(into, html);
-  const [e, r] = seen.find(([e]) => e.isConnected) ?? []; if (e && (scrollY || shown)) scrollBy(0, e.getBoundingClientRect().top - r.top);
+  const [e, r] = seen.find(([e]) => e.isConnected) ?? []; if (e && (own ? side.scrollTop : scrollY || shown)) (own ? side : window).scrollBy(0, e.getBoundingClientRect().top - r.top);
 }
 
 // A new reply is read from its start, or from your message right before it, and a monitor from its top. That one says something new all the time
@@ -3573,7 +3578,7 @@ function draw() {
   if ('bell' in head.dataset && !now && !document.hidden) load({seen: 1}).then(() => load(0, '')); // a menu is not answered by looking at it
 }
 
-const badge = () => { const n = all('.row.new').filter(r => r.id != 'r' + shown.slice(2)).length, b = $('.back'); if (b) n ? b.dataset.n = n : delete b.dataset.n };
+const badge = () => { const me = 'r' + shown.slice(2), n = all('.row.new').filter(r => r.id != me).length, b = $('.back'); for (const r of all('.row')) r.classList.toggle('here', r.id == me); if (b) n ? b.dataset.n = n : delete b.dataset.n };
 
 async function ask(url, o) {
   const wait = o.method ? 20000 : 8000 * Math.min(misses + 1, 3); // longer after each miss: a Mac at its limits may need more than 8 s
@@ -3607,7 +3612,7 @@ async function load(post, path = shown, from = view(path).from) {
   if (r.code > 400) return (post || path == shown) && fail(path, r.code == 404 ? 'This pane is closed.' : r.text);
   if (r.code == 200 && n > (v.done ?? 0) && (post || !v.sends)) {
     v.done = n; v.html = r.text; v.tag = r.tag;
-    if (path == shown) draw(); else if (!path) patch(rows, v.html), filter(), badge();
+    if (path == shown) draw(); else if (!path) swap(rows, v.html), filter(), badge();
   }
   if (path == shown) v.fresh = 0;
   return true;
@@ -3616,17 +3621,19 @@ async function load(post, path = shown, from = view(path).from) {
 function show() {
   const old = view(shown); old.y = atEnd() ? 1e9 : scrollY; old.last = last();
   shown = here(); newAt = Date.now(); lastY = 0; const v = view(), row = document.getElementById('r' + shown.slice(2));
-  top_.hidden = rows.hidden = !!shown; pane.hidden = foot.hidden = !shown; note(''); box.value = localStorage[shown] ?? ''; resume(); adding(); down.classList.remove('new');
+  side.hidden = !!shown; pane.hidden = foot.hidden = !shown; note(''); box.value = localStorage[shown] ?? ''; resume(); adding(); down.classList.remove('new');
   if (!shown) document.title = 'Agents', pane.replaceChildren(), scrollTo(0, v.y ?? 0);
   else {
     pane.innerHTML = '<header id="head"><a class="back" href="../">‹</a><h1></h1></header><p class="turn"></p><p id="busy">Loading</p>';
     $('h1').textContent = row?.querySelector('b').textContent ?? ''; $('.turn').textContent = row?.querySelector('span').textContent ?? '';
     v.fresh = 1; v.land = 0; down.hidden = true; foot.className = ''; form.hidden = $('#quick').hidden = !row || !('types' in row.dataset);
-    if (v.html) { draw(); v.last == last() ? scrollTo(0, v.y) : land() } else badge(), v.land = 1;
+    if (v.html) { draw(); v.last == last() ? scrollTo(0, v.y) : land() } else v.land = 1;
   }
+  badge();
   if (!v.flying) load();
 }
-const go = path => { history.pushState({in: 1}, '', root + path); show() };
+// Beside the list one pane takes the place of another, so that back leads to the list once you turn the iPad upright
+const go = path => { shown && wide.matches ? history.replaceState(history.state, '', root + path) : history.pushState({in: 1}, '', root + path); show() };
 
 async function climb() {
   const v = view(); if (v.climbs || !(v.from > 0)) return;
@@ -3697,8 +3704,8 @@ document.addEventListener('click', e => {
 // Pulling the list down asks the Mac at once. News would come by itself within 3 s, but the hand that asks wants an answer
 let pulled = 0, startY = 0;
 const pull = (px, state = '') => { puller.className = state; puller.style.height = px + 'px'; puller.style.setProperty('--turn', px * 6 + 'deg') };
-addEventListener('touchstart', e => { startY = !shown && scrollY <= 0 && !puller.className && e.touches.length == 1 ? e.touches[0].clientY : 0; pulled = 0 }, {passive: true});
-for (const part of [top_, rows]) part.addEventListener('touchmove', e => {
+addEventListener('touchstart', e => { startY = (wide.matches ? side.scrollTop <= 0 : !shown && scrollY <= 0) && !puller.className && e.touches.length == 1 ? e.touches[0].clientY : 0; pulled = 0 }, {passive: true});
+side.addEventListener('touchmove', e => {
   if (!startY) return;
   pulled = e.touches[0].clientY - startY;
   if (pulled <= 0 && !puller.className || !e.cancelable) startY = 0; else { e.preventDefault(); pull(Math.max(0, Math.min(pulled, 160)) / 2, 'drag') }
@@ -3716,11 +3723,11 @@ addEventListener('scroll', () => {
   if ((down.hidden = atEnd())) down.classList.remove('new');
 }, {passive: true});
 addEventListener('offline', () => { misses = 2; $('#off').hidden = false }); addEventListener('online', () => load());
-addEventListener('popstate', show); find.oninput = () => { filter(); scrollTo(0, 0) };
+addEventListener('popstate', show); find.oninput = () => { filter(); (wide.matches ? side : window).scrollTo(0, 0) };
 setInterval(() => {
   const v = view(); if (document.hidden || !getSelection().isCollapsed) return;
   if (!v.flying) load(0, shown, atEnd() && v.total - v.from > 60 ? -1 : v.from);
-  if (shown && ++beats % 5 == 0 && !view('').flying) load(0, '');
+  if (shown && (wide.matches || ++beats % 5 == 0) && !view('').flying) load(0, '');
 }, 3000);
 document.addEventListener('visibilitychange', () => document.hidden || load());
 
@@ -3840,8 +3847,8 @@ def serve_web(port: int, rows: Callable[..., List[Dict[str, Any]]], dialogue: Ca
             self.reply(200, '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1,'
                        'viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><title>Agents</title>'
                        f'<style>{WEB_CSS}</style></head><body data-tag="{tag}" data-page="{WEB_PAGE}"><main>'
-                       f'<div class="top"{hide[0]}><input id="find" type="search" placeholder="Search" autocomplete="off"><span id="live">Live</span></div><div id="pull"></div>'
-                       f'<div id="rows"{hide[0]}>{part if at == "/" else ""}</div><div id="pane"{hide[1]}>{part if at != "/" else ""}</div></main>'
+                       f'<aside{hide[0]}><div class="top"><input id="find" type="search" placeholder="Search" autocomplete="off"><span id="live">Live</span></div><div id="pull"></div>'
+                       f'<div id="rows">{part if at == "/" else ""}</div></aside><div id="pane"{hide[1]}>{part if at != "/" else ""}</div></main>'
                        f'<footer{hide[1]}><button id="down" aria-label="Latest" hidden>↓</button><p id="note" role="status"></p>'
                        f'<div id="quick">{quick}</div><form><button type="button" id="add" aria-label="Add pictures">＋</button>'
                        '<input type="file" id="file" accept="image/*" multiple hidden><textarea rows="1" placeholder="Message" aria-label="Message"></textarea>'
