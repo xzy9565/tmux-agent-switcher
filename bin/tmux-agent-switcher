@@ -3025,7 +3025,7 @@ WEB_SECRET_FILE = os.path.expanduser("~/.config/tmux-agent-switcher/web-secret")
 WEB_TURNS, WEB_MORE = 20, 30  # messages a pane opens with, and how many scrolling up adds each time
 WEB_KEYS = {"Up": "↑", "Down": "↓", "Enter": "⏎", "Escape": "Esc"}
 WEB_STATES = {"input": "🔔 Needs you", "run": "⚡ Running", "shell": "🐚 Background work", "idle": "💤 Idle"}
-WEB_REPLIES = ("ok", "go", "continue", "yes")
+WEB_REPLIES = ("ok", "continue", "nvm")  # do it, pick up what was cut off, drop it. "go" and "yes" only said "ok" again
 WEB_LINES = {"claude": 6, "agy": 5}  # a pane lower than that shows nothing of its agent's input box (Claude Code 2.1.354, AGY 1.6.6)
 WEB_PICTURE = re.compile(r"(/tmp/phone-[0-9a-f]{8}\.jpg)\s*")  # from the phone. macOS itself empties /tmp of what nobody opened for three days
 
